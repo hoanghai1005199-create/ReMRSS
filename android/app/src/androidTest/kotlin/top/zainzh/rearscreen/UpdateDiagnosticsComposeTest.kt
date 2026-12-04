@@ -31,11 +31,12 @@ class UpdateDiagnosticsComposeTest {
     }
 
     @Test fun verifiedUpdateIsSharedAsSystemHandoffNotInstalled() {
-        val activity = update.launch(false, true, false, false)
-        update.click(R.string.ui_download_update)
-        update.waitFor { update.installer.get() != null }
+        val activity = update.launchWithoutUiWait(false, true, false, false)
+        waitForFixtureControl(activity, R.string.ui_download_update)
+        clickFixtureControl(activity, R.string.ui_download_update)
+        compose.waitUntil(15_000) { update.installer.get() != null }
         assertEquals(1, update.installs.get())
-        update.click(R.string.ui_cancel)
+        clickFixtureControl(activity, R.string.ui_cancel)
 
         val report = openAndShareFromMainActivity(activity)
         val event = lastUpdateRecord(report)
@@ -48,11 +49,12 @@ class UpdateDiagnosticsComposeTest {
     }
 
     @Test fun hashFailureIsSharedAsVerificationRejection() {
-        val activity = update.launch(false, true, false, true)
-        update.click(R.string.ui_download_update)
-        update.waitText(R.string.ui_download_integrity_error)
+        val activity = update.launchWithoutUiWait(false, true, false, true)
+        waitForFixtureControl(activity, R.string.ui_download_update)
+        clickFixtureControl(activity, R.string.ui_download_update)
+        waitForFixtureControl(activity, R.string.ui_download_integrity_error)
         assertNull(update.installer.get())
-        update.click(R.string.ui_cancel)
+        clickFixtureControl(activity, R.string.ui_cancel)
 
         val report = openAndShareFromMainActivity(activity)
         val event = lastUpdateRecord(report)
@@ -63,13 +65,14 @@ class UpdateDiagnosticsComposeTest {
     }
 
     @Test fun missingInstallPermissionIsSharedAsAuthorizationRejection() {
-        val activity = update.launch(false, false, false, false)
-        update.click(R.string.ui_download_update)
-        update.waitText(R.string.ui_allow_install)
-        update.click(R.string.ui_allow_install)
-        update.waitFor { update.permission.get() != null }
+        val activity = update.launchWithoutUiWait(false, false, false, false)
+        waitForFixtureControl(activity, R.string.ui_download_update)
+        clickFixtureControl(activity, R.string.ui_download_update)
+        waitForFixtureControl(activity, R.string.ui_allow_install)
+        clickFixtureControl(activity, R.string.ui_allow_install)
+        compose.waitUntil(15_000) { update.permission.get() != null }
         assertNull(update.installer.get())
-        update.click(R.string.ui_cancel)
+        clickFixtureControl(activity, R.string.ui_cancel)
 
         val report = openAndShareFromMainActivity(activity)
         val event = lastUpdateRecord(report)
@@ -80,17 +83,53 @@ class UpdateDiagnosticsComposeTest {
     }
 
     @Test fun manualCheckHasItsOwnEntryInSharedReport() {
-        val activity = update.launch(false, true, false, false)
-        update.click(R.string.ui_cancel)
+        val activity = update.launchWithoutUiWait(false, true, false, false)
+        waitForFixtureControl(activity, R.string.ui_download_update)
+        clickFixtureControl(activity, R.string.ui_cancel)
         instrumentation.runOnMainSync { activity.checkForUpdates() }
-        update.waitText(R.string.ui_download_update)
-        update.click(R.string.ui_cancel)
+        waitForFixtureControl(activity, R.string.ui_download_update)
+        clickFixtureControl(activity, R.string.ui_cancel)
 
         val report = openAndShareFromMainActivity(activity)
         val event = lastUpdateRecord(report)
         assertEquals("update_manual", event.getString("entry"))
         assertEquals("check", event.getString("stage"))
         assertEquals("completed", event.getString("outcome"))
+    }
+
+    private fun waitForFixtureControl(activity: FixtureUpdateActivity, resource: Int) {
+        val label = activity.getString(resource)
+        try {
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (failure: Throwable) {
+            throw AssertionError("Update fixture control not visible: ${fixtureUiSummary(activity)}")
+        }
+    }
+
+    private fun clickFixtureControl(activity: FixtureUpdateActivity, resource: Int) {
+        waitForFixtureControl(activity, resource)
+        compose.onNodeWithText(activity.getString(resource)).assertIsDisplayed().performClick()
+    }
+
+    private fun fixtureUiSummary(activity: FixtureUpdateActivity): String {
+        val allowedResources = listOf(
+            R.string.ui_download_update, R.string.ui_downloading_update, R.string.ui_install_update,
+            R.string.ui_allow_install, R.string.ui_download_failed, R.string.ui_download_integrity_error,
+            R.string.ui_retry, R.string.ui_cancel, R.string.ui_check_updates,
+        )
+        val root = instrumentation.uiAutomation.rootInActiveWindow
+        val visible = allowedResources.map(activity::getString).filter { expected ->
+            fun contains(node: android.view.accessibility.AccessibilityNodeInfo?): Boolean {
+                if (node == null) return false
+                if (node.text?.toString() == expected || node.contentDescription?.toString() == expected) return true
+                return (0 until node.childCount).any { contains(node.getChild(it)) }
+            }
+            contains(root)
+        }
+        val phase = runCatching { update.session(activity).task.state().phase.name }.getOrDefault("unavailable")
+        return "activity=${activity.javaClass.simpleName}, phase=$phase, visibleKnownControls=$visible"
     }
 
     private fun openAndShareFromMainActivity(updateActivity: FixtureUpdateActivity): JSONObject {
