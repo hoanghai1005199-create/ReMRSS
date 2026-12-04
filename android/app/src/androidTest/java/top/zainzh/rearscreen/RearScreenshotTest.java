@@ -1,6 +1,7 @@
 package top.zainzh.rearscreen;
 
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.database.Cursor;
 import android.graphics.*;
 import android.net.Uri;
@@ -92,6 +93,11 @@ public class RearScreenshotTest {
         File source=File.createTempFile("capture-test", ".png",context.getCacheDir());
         Bitmap b=pattern(); try(OutputStream out=new FileOutputStream(source)){b.compress(Bitmap.CompressFormat.PNG,100,out);} b.recycle();
         int[] captures={0};
+        File diagnosticDirectory = new File(context.getCacheDir(), "screenshot-diagnostics-test");
+        assertTrue(diagnosticDirectory.mkdirs() || diagnosticDirectory.isDirectory());
+        Context diagnosticContext = new ContextWrapper(context) {
+            @Override public File getNoBackupFilesDir() { return diagnosticDirectory; }
+        };
         ITaskService service=(ITaskService) Proxy.newProxyInstance(ITaskService.class.getClassLoader(),new Class[]{ITaskService.class},(proxy,method,args)->{
             if("captureRearScreenshot".equals(method.getName())) {
                 captures[0]++;int[] meta=(int[])args[0];meta[0]=0;meta[1]=4;meta[2]=2;
@@ -100,33 +106,190 @@ public class RearScreenshotTest {
             throw new UnsupportedOperationException(method.getName());
         });
         try {
-            RearScreenshotPipeline.Result result=RearScreenshotPipeline.capture(context,service,
-                    new RearScreenshotPreferences.Options(true,false,"full","BK"),()->{},(style,color)->{
-                        assertEquals(1,captures[0]);throw new IOException("Offline fixture");
+            RearScreenshotPipeline.Result result=RearScreenshotPipeline.capture(diagnosticContext,service,
+                    new RearScreenshotPreferences.Options(true,false,"full","BK"), FailureDiagnostics.Entry.URI, ()->{},(style,color)->{
+                        assertEquals(1,captures[0]);
+                        return new RearShellRepository.Asset(Bitmap.createBitmap(5, 4, Bitmap.Config.ARGB_8888),
+                                new RearShellGeometry(3, 2, 1, 1, 1, 1));
                     });
             assertEquals(RearScreenshotPipeline.Result.ORIGINAL_FALLBACK,result);assertEquals(1,captures[0]);
+            org.json.JSONArray records = FailureDiagnostics.report(diagnosticContext).getJSONArray("records");
+            assertEquals(1, records.length());
+            org.json.JSONObject failure = records.getJSONObject(0);
+            assertEquals("screenshot", failure.getString("feature"));
+            assertEquals("uri", failure.getString("entry"));
+            assertEquals("partial", failure.getString("outcome"));
+            assertEquals("shell_compose", failure.getString("stage"));
+            assertEquals("shell_failed", failure.getString("reason"));
+            assertTrue(failure.getJSONArray("evidence").toString().contains("original_saved"));
+            assertFalse(failure.has("uri"));
+            assertFalse(failure.has("path"));
             Set<Uri> created=media();created.removeAll(before);assertEquals(1,created.size());
             try(InputStream in=context.getContentResolver().openInputStream(created.iterator().next())) {
                 Bitmap read=BitmapFactory.decodeStream(in);assertNotNull(read);assertEquals(4,read.getWidth());assertEquals(Color.RED,read.getPixel(0,0));read.recycle();
             }
-        } finally { assertTrue(source.delete()); }
+        } finally { assertTrue(source.delete()); deleteRecursively(diagnosticDirectory); }
     }
+
+    private static void deleteRecursively(File file) {
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) for (File child : children) deleteRecursively(child);
+        }
+        assertTrue(file.delete() || !file.exists());
+    }
+
+    @Test public void missingCaptureAndDecodeFailureAreRecordedAtDifferentStages() throws Exception {
+        File diagnosticDirectory = new File(context.getCacheDir(), "screenshot-capture-failure-test");
+        assertTrue(diagnosticDirectory.mkdirs() || diagnosticDirectory.isDirectory());
+        Context diagnosticContext = new ContextWrapper(context) {
+            @Override public File getNoBackupFilesDir() { return diagnosticDirectory; }
+        };
+        ITaskService noImage = (ITaskService) Proxy.newProxyInstance(ITaskService.class.getClassLoader(),
+                new Class[]{ITaskService.class}, (proxy, method, args) -> {
+                    if ("captureRearScreenshot".equals(method.getName())) return null;
+                    throw new UnsupportedOperationException(method.getName());
+                });
+        File invalidImage = File.createTempFile("invalid-capture-", ".bin", context.getCacheDir());
+        try (OutputStream output = new FileOutputStream(invalidImage)) { output.write("not an image".getBytes()); }
+        ITaskService undecodable = (ITaskService) Proxy.newProxyInstance(ITaskService.class.getClassLoader(),
+                new Class[]{ITaskService.class}, (proxy, method, args) -> {
+                    if ("captureRearScreenshot".equals(method.getName()))
+                        return ParcelFileDescriptor.open(invalidImage, ParcelFileDescriptor.MODE_READ_ONLY);
+                    throw new UnsupportedOperationException(method.getName());
+                });
+        try {
+            assertThrows(IOException.class, () -> RearScreenshotPipeline.capture(diagnosticContext, noImage,
+                    new RearScreenshotPreferences.Options(false, false, "full", "BK"),
+                    FailureDiagnostics.Entry.URI, () -> {}, (style, color) -> asset()));
+            assertThrows(IOException.class, () -> RearScreenshotPipeline.capture(diagnosticContext, undecodable,
+                    new RearScreenshotPreferences.Options(false, false, "full", "BK"),
+                    FailureDiagnostics.Entry.URI, () -> {}, (style, color) -> asset()));
+
+            org.json.JSONArray records = FailureDiagnostics.report(diagnosticContext).getJSONArray("records");
+            assertEquals(2, records.length());
+            Set<String> stages = new HashSet<>();
+            Set<String> reasons = new HashSet<>();
+            for (int index = 0; index < records.length(); index++) {
+                org.json.JSONObject record = records.getJSONObject(index);
+                stages.add(record.getString("stage"));
+                reasons.add(record.getString("reason"));
+                assertEquals("failed", record.getString("outcome"));
+            }
+            assertEquals(new HashSet<>(Arrays.asList("capture", "decode")), stages);
+            assertEquals(new HashSet<>(Arrays.asList("capture_failed", "decode_failed")), reasons);
+        } finally {
+            assertTrue(invalidImage.delete());
+            deleteRecursively(diagnosticDirectory);
+        }
+    }
+
+    @Test public void mediaSaveFailuresKeepTheConfirmedArtifactAndOriginalFallbackDistinct() throws Exception {
+        File source = File.createTempFile("capture-save-test", ".png", context.getCacheDir());
+        Bitmap pattern = pattern();
+        try (OutputStream output = new FileOutputStream(source)) {
+            assertTrue(pattern.compress(Bitmap.CompressFormat.PNG, 100, output));
+        }
+        pattern.recycle();
+        File diagnosticDirectory = new File(context.getCacheDir(), "screenshot-save-failure-test");
+        assertTrue(diagnosticDirectory.mkdirs() || diagnosticDirectory.isDirectory());
+        Context diagnosticContext = new ContextWrapper(context) {
+            @Override public File getNoBackupFilesDir() { return diagnosticDirectory; }
+        };
+        ITaskService service = (ITaskService) Proxy.newProxyInstance(ITaskService.class.getClassLoader(),
+                new Class[]{ITaskService.class}, (proxy, method, args) -> {
+                    if ("captureRearScreenshot".equals(method.getName())) {
+                        int[] metadata = (int[]) args[0];
+                        metadata[0] = 0;
+                        metadata[1] = 4;
+                        metadata[2] = 2;
+                        return ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY);
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+        List<Boolean> compositeThenOriginal = new ArrayList<>();
+        RearScreenshotPipeline.MediaSaver compositeSaveFailure = (ctx, bitmap, shell) -> {
+            compositeThenOriginal.add(shell);
+            if (shell) throw new IOException("framed media write failed");
+            return Uri.parse("content://test/original");
+        };
+        List<Boolean> compositeOnly = new ArrayList<>();
+        RearScreenshotPipeline.MediaSaver optionalOriginalFailure = (ctx, bitmap, shell) -> {
+            compositeOnly.add(shell);
+            if (!shell) throw new IOException("optional original media write failed");
+            return Uri.parse("content://test/composite");
+        };
+
+        try {
+            RearScreenshotPipeline.Result fallback = RearScreenshotPipeline.capture(diagnosticContext, service,
+                    new RearScreenshotPreferences.Options(true, false, "full", "BK"),
+                    FailureDiagnostics.Entry.URI, () -> {}, (style, color) -> asset(), compositeSaveFailure);
+            assertEquals(RearScreenshotPipeline.Result.ORIGINAL_FALLBACK_SAVE_FAILED, fallback);
+            assertEquals(Arrays.asList(true, false), compositeThenOriginal);
+
+            RearScreenshotPipeline.Result shellOnly = RearScreenshotPipeline.capture(diagnosticContext, service,
+                    new RearScreenshotPreferences.Options(true, true, "full", "BK"),
+                    FailureDiagnostics.Entry.TILE, () -> {}, (style, color) -> asset(), optionalOriginalFailure);
+            assertEquals(RearScreenshotPipeline.Result.SHELL_ORIGINAL_FAILED, shellOnly);
+            assertEquals(Collections.singletonList(true), compositeOnly);
+
+            org.json.JSONArray records = FailureDiagnostics.report(diagnosticContext).getJSONArray("records");
+            assertEquals(2, records.length());
+            org.json.JSONObject originalFallback = null;
+            org.json.JSONObject retainedComposite = null;
+            for (int index = 0; index < records.length(); index++) {
+                org.json.JSONObject record = records.getJSONObject(index);
+                if ("uri".equals(record.getString("entry"))) originalFallback = record;
+                if ("tile".equals(record.getString("entry"))) retainedComposite = record;
+            }
+            assertNotNull(originalFallback);
+            assertEquals("partial", originalFallback.getString("outcome"));
+            assertEquals("save", originalFallback.getString("stage"));
+            assertEquals("storage_failed", originalFallback.getString("reason"));
+            assertTrue(originalFallback.getJSONArray("evidence").toString().contains("original_saved"));
+            assertFalse(originalFallback.getJSONArray("evidence").toString().contains("composite_saved"));
+
+            assertNotNull(retainedComposite);
+            assertEquals("partial", retainedComposite.getString("outcome"));
+            assertEquals("storage_failed", retainedComposite.getString("reason"));
+            assertTrue(retainedComposite.getJSONArray("evidence").toString().contains("composite_saved"));
+            assertFalse(retainedComposite.getJSONArray("evidence").toString().contains("original_saved"));
+            assertFalse(records.toString().contains("content://test"));
+        } finally {
+            assertTrue(source.delete());
+            deleteRecursively(diagnosticDirectory);
+        }
+    }
+
     @Test public void successfulShellAndOptionalOriginalAreSeparateImages() throws Exception {
         File source=File.createTempFile("capture-test", ".png",context.getCacheDir());
         Bitmap b=pattern();try(OutputStream out=new FileOutputStream(source)){b.compress(Bitmap.CompressFormat.PNG,100,out);}b.recycle();
+        File diagnosticDirectory = new File(context.getCacheDir(), "screenshot-success-test");
+        assertTrue(diagnosticDirectory.mkdirs() || diagnosticDirectory.isDirectory());
+        Context diagnosticContext = new ContextWrapper(context) {
+            @Override public File getNoBackupFilesDir() { return diagnosticDirectory; }
+        };
         ITaskService service=(ITaskService)Proxy.newProxyInstance(ITaskService.class.getClassLoader(),new Class[]{ITaskService.class},(proxy,method,args)->{
             if("captureRearScreenshot".equals(method.getName())) {int[] meta=(int[])args[0];meta[0]=0;meta[1]=4;meta[2]=2;return ParcelFileDescriptor.open(source,ParcelFileDescriptor.MODE_READ_ONLY);}
             throw new UnsupportedOperationException(method.getName());
         });
         try {
-            assertEquals(RearScreenshotPipeline.Result.SHELL_AND_ORIGINAL,RearScreenshotPipeline.capture(context,service,
-                    new RearScreenshotPreferences.Options(true,true,"full","BK"),()->{},(style,color)->asset()));
+            assertEquals(RearScreenshotPipeline.Result.SHELL_AND_ORIGINAL,RearScreenshotPipeline.capture(diagnosticContext,service,
+                    new RearScreenshotPreferences.Options(true,true,"full","BK"),FailureDiagnostics.Entry.TILE,()->{},(style,color)->asset()));
+            org.json.JSONArray records = FailureDiagnostics.report(diagnosticContext).getJSONArray("records");
+            assertEquals(1, records.length());
+            org.json.JSONObject completed = records.getJSONObject(0);
+            assertEquals("tile", completed.getString("entry"));
+            assertEquals("save", completed.getString("stage"));
+            assertEquals("completed", completed.getString("outcome"));
+            assertTrue(completed.getJSONArray("evidence").toString().contains("composite_saved"));
+            assertTrue(completed.getJSONArray("evidence").toString().contains("original_saved"));
             Set<Uri> created=media();created.removeAll(before);assertEquals(2,created.size());
             Set<Integer> widths=new HashSet<>();
             for(Uri uri:created)try(InputStream in=context.getContentResolver().openInputStream(uri)){
                 Bitmap read=BitmapFactory.decodeStream(in);widths.add(read.getWidth());read.recycle();
             }
             assertEquals(new HashSet<>(Arrays.asList(4,6)),widths);
-        } finally {assertTrue(source.delete());}
+        } finally {assertTrue(source.delete());deleteRecursively(diagnosticDirectory);}
     }
 }
