@@ -15,19 +15,19 @@ internal object FailureDiagnostics {
     private val storeLock = Any()
 
     enum class Feature { CAST, DISPLAY, CHARGING, NOTIFICATION, WALLPAPER, SCREENSHOT, RECORDING, MOD, UPDATE, PRIVILEGE }
-    enum class Entry { PAGE, TILE, URI, BACKGROUND, WALLPAPER_STUDIO, MOD_INSTALLER, UPDATE_SCREEN, PRIVILEGE_MANAGER }
+    enum class Entry { PAGE, TILE, URI, BACKGROUND, WALLPAPER_STUDIO, WALLPAPER_SHORTCUT, MOD_INSTALLER, UPDATE_SCREEN, PRIVILEGE_MANAGER }
     enum class Stage {
         TRIGGERED, CONNECTING, AUTHORIZING, SERVICE_READY, CANDIDATE_FORMAT_VALIDATION,
-        BACKUP, WRITE, READ_BACK, RESTORE, PREPARE, START, RENDER, STOP, ENCODE, SAVE, VERIFY, HANDOFF,
+        LIST, BACKUP, WRITE, READ_BACK, RESTORE, PREPARE, START, RENDER, STOP, ENCODE, SAVE, VERIFY, HANDOFF,
         SERVICE_DISCONNECTED, LISTENING, CAPTURE, DECODE, SHELL_PREPARE, SHELL_COMPOSE
     }
     enum class Outcome { COMPLETED, SKIPPED, REJECTED, PARTIAL, FAILED, UNCONFIRMED }
     enum class Reason {
         UNSUPPORTED_ARCHIVE, PERMISSION_DENIED, SERVICE_DISCONNECTED, CAPABILITY_UNAVAILABLE,
-        RESOURCE_BUSY, TIMEOUT, VALIDATION_FAILED, STORAGE_FAILED, UNKNOWN,
-        POLICY_DISABLED, CAPSULE_ROUTED, CHARGING_DISCONNECTED, DUPLICATE_TRIGGER,
-        AUTHORIZATION_REQUIRED, BACKEND_UNAVAILABLE, BIND_FAILED,
-        CAPTURE_FAILED, DECODE_FAILED, SHELL_FAILED
+        RESOURCE_BUSY, TIMEOUT, VALIDATION_FAILED, STORAGE_FAILED, PREVIEW_UNAVAILABLE,
+        PREVIEW_READ_FAILED, PREVIEW_DECODE_FAILED, BACKUP_INCOMPLETE, RESTORE_CONFLICT,
+        POLICY_DISABLED, CAPSULE_ROUTED, CHARGING_DISCONNECTED, DUPLICATE_TRIGGER, UNKNOWN,
+        AUTHORIZATION_REQUIRED, BACKEND_UNAVAILABLE, BIND_FAILED, CAPTURE_FAILED, DECODE_FAILED, SHELL_FAILED
     }
     enum class Evidence {
         SOURCE_NOT_WRITTEN, BACKUP_CONFIRMED, WRITE_CONFIRMED, READ_BACK_CONFIRMED,
@@ -104,6 +104,69 @@ internal object FailureDiagnostics {
             .take(8)
             .filterIsInstance<AiRearWallpaperArchive.UnsupportedFormat>()
             .firstOrNull()
+
+    /** Records only the journal's typed result and explicit store replies, never exception text. */
+    fun recordWallpaperTransaction(
+        context: Context,
+        operationId: String,
+        entry: Entry,
+        restoring: Boolean,
+        connection: AiRearWallpaperConnection,
+        succeeded: Boolean,
+        readBackConfirmed: Boolean,
+        unsupportedArchive: Boolean = false,
+    ) {
+        val stage: Stage
+        val outcome: Outcome
+        val reason: Reason
+        when {
+            unsupportedArchive -> {
+                stage = Stage.CANDIDATE_FORMAT_VALIDATION
+                outcome = Outcome.REJECTED
+                reason = Reason.UNSUPPORTED_ARCHIVE
+            }
+            connection.restoreConflict -> {
+                stage = Stage.RESTORE
+                outcome = Outcome.REJECTED
+                reason = Reason.RESTORE_CONFLICT
+            }
+            connection.adoptionRejected -> {
+                stage = Stage.WRITE
+                outcome = Outcome.REJECTED
+                reason = connection.adoptionRejectionReason
+            }
+            succeeded && readBackConfirmed -> {
+                stage = if (restoring) Stage.RESTORE else Stage.READ_BACK
+                outcome = Outcome.COMPLETED
+                reason = Reason.UNKNOWN
+            }
+            readBackConfirmed -> {
+                stage = if (restoring) Stage.RESTORE else Stage.READ_BACK
+                outcome = Outcome.PARTIAL
+                reason = Reason.UNKNOWN
+            }
+            connection.writeRequested -> {
+                stage = if (restoring) Stage.RESTORE else if (connection.writeConfirmed) Stage.READ_BACK else Stage.WRITE
+                outcome = Outcome.UNCONFIRMED
+                reason = Reason.UNKNOWN
+            }
+            else -> {
+                stage = if (restoring) Stage.RESTORE else Stage.BACKUP
+                outcome = Outcome.FAILED
+                reason = Reason.UNKNOWN
+            }
+        }
+        val evidence = buildSet {
+            if (connection.backupConfirmed || (restoring && readBackConfirmed)) add(Evidence.BACKUP_CONFIRMED)
+            if (connection.writeConfirmed) add(Evidence.WRITE_CONFIRMED)
+            if (readBackConfirmed) add(Evidence.READ_BACK_CONFIRMED)
+            if (unsupportedArchive || connection.adoptionRejected || (!restoring && !connection.writeRequested))
+                add(Evidence.SOURCE_NOT_WRITTEN)
+        }
+        record(context, Record(operationId, System.currentTimeMillis(), Feature.WALLPAPER,
+            entry, stage, outcome, reason, evidence))
+    }
+
 
     @JvmStatic
     fun recordPrivilegeConnection(

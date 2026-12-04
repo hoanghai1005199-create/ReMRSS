@@ -231,7 +231,7 @@ public class RearScreenshotTest {
                     new RearScreenshotPreferences.Options(true, true, "full", "BK"),
                     FailureDiagnostics.Entry.TILE, () -> {}, (style, color) -> asset(), optionalOriginalFailure);
             assertEquals(RearScreenshotPipeline.Result.SHELL_ORIGINAL_FAILED, shellOnly);
-            assertEquals(Collections.singletonList(true), compositeOnly);
+            assertEquals(Arrays.asList(true, false), compositeOnly);
 
             org.json.JSONArray records = FailureDiagnostics.report(diagnosticContext).getJSONArray("records");
             assertEquals(2, records.length());
