@@ -40,6 +40,12 @@ final class CompatibilityDiagnosticsExport {
             for (String key : new String[]{"version", "package", "device", "model", "manufacturer",
                     "android", "incremental"}) copyString(source, result, key);
             for (String key : new String[]{"schema", "sdk"}) copyNumber(source, result, key);
+            if (source.has("serviceUid")) {
+                Object uid = source.opt("serviceUid");
+                if (uid instanceof Number && (((Number) uid).doubleValue() == 0 || ((Number) uid).doubleValue() == 2000))
+                    result.put("serviceUid", ((Number) uid).intValue());
+                else result.put("serviceUidAvailable", false);
+            }
             if ("not_queried: blocked private API on Android 16+".equals(source.optString("moveRootTaskTransactionError")))
                 result.put("moveRootTaskTransactionError", "not_queried: blocked private API on Android 16+");
             if (source.has("physicalDisplayId")) result.put("physicalDisplayIdAvailable", !source.isNull("physicalDisplayId"));
