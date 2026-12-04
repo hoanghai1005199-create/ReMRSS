@@ -12,6 +12,10 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Exercises real update outcomes, then opens the persisted report through the Compose settings UI. */
 @RunWith(AndroidJUnit4::class)
@@ -39,8 +43,8 @@ class UpdateDiagnosticsComposeTest {
         clickFixtureControl(activity, R.string.ui_cancel)
 
         val report = openAndShareFromMainActivity(activity)
-        val event = lastUpdateRecord(report)
-        assertEquals("update_automatic", event.getString("entry"))
+        val event = updateRecord(report, "update_manual", "handoff")
+        assertEquals("update_manual", event.getString("entry"))
         assertEquals("handoff", event.getString("stage"))
         assertEquals("completed", event.getString("outcome"))
         assertFalse("System handoff must not claim an installation result", event.has("installed"))
@@ -57,7 +61,7 @@ class UpdateDiagnosticsComposeTest {
         clickFixtureControl(activity, R.string.ui_cancel)
 
         val report = openAndShareFromMainActivity(activity)
-        val event = lastUpdateRecord(report)
+        val event = updateRecord(report, "update_manual", "verify")
         assertEquals("verify", event.getString("stage"))
         assertEquals("rejected", event.getString("outcome"))
         assertEquals("validation_failed", event.getString("reason"))
@@ -75,7 +79,7 @@ class UpdateDiagnosticsComposeTest {
         clickFixtureControl(activity, R.string.ui_cancel)
 
         val report = openAndShareFromMainActivity(activity)
-        val event = lastUpdateRecord(report)
+        val event = updateRecord(report, "update_manual", "authorizing")
         assertEquals("authorizing", event.getString("stage"))
         assertEquals("rejected", event.getString("outcome"))
         assertEquals("permission_denied", event.getString("reason"))
@@ -91,7 +95,7 @@ class UpdateDiagnosticsComposeTest {
         clickFixtureControl(activity, R.string.ui_cancel)
 
         val report = openAndShareFromMainActivity(activity)
-        val event = lastUpdateRecord(report)
+        val event = updateRecord(report, "update_manual", "check")
         assertEquals("update_manual", event.getString("entry"))
         assertEquals("check", event.getString("stage"))
         assertEquals("completed", event.getString("outcome"))
@@ -144,10 +148,92 @@ class UpdateDiagnosticsComposeTest {
         return requireNotNull(report)
     }
 
-    private fun lastUpdateRecord(report: JSONObject): JSONObject {
+    private fun updateRecord(report: JSONObject, entry: String, stage: String): JSONObject {
         val records = report.getJSONObject("failureRecords").getJSONArray("records")
         return (0 until records.length()).map(records::getJSONObject)
-            .lastOrNull { it.optString("feature") == "update" }
-            ?: error("The shared report must include the update operation")
+            .filter {
+                it.optString("feature") == "update" && it.optString("entry") == entry
+                    && it.optString("stage") == stage
+            }.maxByOrNull { it.optLong("timestampMs") }
+            ?: error("The shared report must include update entry=$entry stage=$stage")
+    }
+
+    @Test fun manualTakeoverKeepsAutomaticCheckProvenanceAndWritesCompletion() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val attempts = AtomicInteger()
+        val major = BuildConfig.VERSION_NAME.substringBefore('.').toInt() + 2
+        val fetcher = object : ReleaseUpdateChecker.Fetcher {
+            override fun fetch(): ReleaseUpdateChecker.Response {
+                attempts.incrementAndGet()
+                started.countDown()
+                if (!release.await(15, TimeUnit.SECONDS)) throw IOException("Injected update check was not released")
+                return ReleaseUpdateChecker.Response(200,
+                    ReleaseUpdateCheckerTest.release("v$major.0.0"))
+            }
+        }
+        val previousIds = updateOperationIds(instrumentation.targetContext)
+        var controller: UpdateDialogController? = null
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                try {
+                    lateinit var activity: MainActivity
+                    scenario.onActivity { activity = it }
+                    scenario.onActivity { controller = createUpdateController(activity, fetcher) }
+
+                    compose.waitUntil(5_000) { attempts.get() == 1 && started.count == 0L }
+                    val pending = updateRecordByIdNotIn(instrumentation.targetContext, previousIds)
+                    assertEquals("update_automatic", pending.getString("entry"))
+                    assertEquals("check", pending.getString("stage"))
+                    assertEquals("unconfirmed", pending.getString("outcome"))
+
+                    compose.runOnIdle { requireNotNull(controller).checkManually() }
+                    assertTrue(compose.runOnIdle { requireNotNull(controller).isManualCheckInProgress })
+                    release.countDown()
+                    compose.waitUntil(5_000) { !requireNotNull(controller).isChecking }
+
+                    val completed = updateRecordById(instrumentation.targetContext, pending.getString("operationId"))
+                    assertEquals("update_automatic", completed.getString("entry"))
+                    assertEquals("check", completed.getString("stage"))
+                    assertEquals("completed", completed.getString("outcome"))
+                    assertEquals("The manual takeover must reuse the automatic request", 1, attempts.get())
+                } finally {
+                    release.countDown()
+                    controller?.let { activeController -> scenario.onActivity { activeController.destroy(false) } }
+                }
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    private fun createUpdateController(activity: MainActivity, fetcher: ReleaseUpdateChecker.Fetcher): UpdateDialogController {
+        val field = MainActivity::class.java.getDeclaredField("nativeUi").apply { isAccessible = true }
+        (field.get(activity) as SettingsController).destroy()
+        activity.viewModelStore.clear()
+        return UpdateDialogController(activity, null, ReleaseUpdateChecker(fetcher), true, false, Runnable {},
+            java.util.function.BooleanSupplier { false }).also {
+            activity.setContentView(it.view)
+            it.onResume(true)
+        }
+    }
+
+    private fun updateOperationIds(context: android.content.Context): Set<String> {
+        val records = FailureDiagnostics.report(context).getJSONArray("records")
+        return (0 until records.length()).map(records::getJSONObject)
+            .filter { it.optString("feature") == "update" }
+            .map { it.getString("operationId") }.toSet()
+    }
+
+    private fun updateRecordByIdNotIn(context: android.content.Context, excluded: Set<String>): JSONObject {
+        val records = FailureDiagnostics.report(context).getJSONArray("records")
+        return (0 until records.length()).map(records::getJSONObject)
+            .first { it.optString("feature") == "update" && it.getString("operationId") !in excluded }
+    }
+
+    private fun updateRecordById(context: android.content.Context, operationId: String): JSONObject {
+        val records = FailureDiagnostics.report(context).getJSONArray("records")
+        return (0 until records.length()).map(records::getJSONObject)
+            .first { it.getString("operationId") == operationId }
     }
 }

@@ -327,7 +327,7 @@ final class UpdateDialogController {
         boolean started = session.checker.check(BuildConfig.SOURCE_TAG, session.channel,
                 completed -> {
                     synchronized (session) {
-                        recordCheckResult(completed, session.manualRequested);
+                        recordCheckResult(completed);
                         session.complete(completed);
                     }
                 });
@@ -340,9 +340,9 @@ final class UpdateDialogController {
         }
     }
 
-    private void recordCheckResult(ReleaseUpdateChecker.Result result, boolean manual) {
-        session.updateEntry = manual ? FailureDiagnostics.Entry.UPDATE_MANUAL
-                : FailureDiagnostics.Entry.UPDATE_AUTOMATIC;
+    private void recordCheckResult(ReleaseUpdateChecker.Result result) {
+        // Keep the entry assigned when this operation began. A manual request can reuse an
+        // automatic in-flight check for UI feedback without changing its diagnostic provenance.
         FailureDiagnostics.Outcome outcome;
         FailureDiagnostics.Reason reason = FailureDiagnostics.Reason.UNKNOWN;
         switch (result.status) {
