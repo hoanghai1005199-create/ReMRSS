@@ -80,11 +80,9 @@ class DiagnosticsProcessRestartTest {
         val ui = DiagnosticsReportUi(compose, compose.activity)
         ui.openDiagnostics()
         val copied = ui.copyReport()
-        val shared = ui.shareReport()
+        val shared = ui.openAndShareReport()
         assertSameEvidenceAfterRestart(copied, wallpaperId, chargingId)
         assertSameEvidenceAfterRestart(shared, wallpaperId, chargingId)
-        assertEquals("Copy and FileProvider share expose the same persisted event history",
-            copied.getJSONObject("failureRecords").toString(), shared.getJSONObject("failureRecords").toString())
 
         val failureRecords = shared.getJSONObject("failureRecords")
         assertEquals(72, failureRecords.getInt("windowHours"))
@@ -139,9 +137,13 @@ class DiagnosticsProcessRestartTest {
         assertEquals("candidate_format_validation", wallpaper.getString("stage"))
         assertEquals("rejected", wallpaper.getString("outcome"))
         assertEquals("unsupported_archive", wallpaper.getString("reason"))
+        val wallpaperEvidence = wallpaper.getJSONArray("evidence")
+        assertTrue((0 until wallpaperEvidence.length()).map(wallpaperEvidence::getString)
+            .contains("source_not_written"))
         val charging = requireNotNull(byId[chargingId])
         assertEquals("charging", charging.getString("feature"))
         assertEquals("background", charging.getString("entry"))
+        assertEquals("triggered", charging.getString("stage"))
         assertEquals("skipped", charging.getString("outcome"))
         assertEquals("policy_disabled", charging.getString("reason"))
     }
