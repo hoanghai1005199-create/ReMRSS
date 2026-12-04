@@ -127,6 +127,9 @@ class DisplayFailureDiagnosticsComposeTest {
             assertEquals("unconfirmed", shared.getString("outcome"))
             val sharedSkipped = findRecord(report, skipped.getString("operationId"))
             assertEquals("display_condition_unmet", sharedSkipped.getString("reason"))
+            assertEquals("display_condition", sharedSkipped.getString("stage"))
+            assertEquals("skipped", sharedSkipped.getString("outcome"))
+            assertTrue(sharedSkipped.getJSONArray("evidence").toString().contains("configuration_saved"))
             assertFalse(record.getJSONArray("evidence").toString().contains("content_draw_traversal_observed"))
         } finally {
             mode.edit().apply { if (oldModePresent) putBoolean(RearCastMode.VIRTUAL, oldMode) else remove(RearCastMode.VIRTUAL) }.commit()

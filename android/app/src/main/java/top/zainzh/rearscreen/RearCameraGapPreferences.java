@@ -38,7 +38,7 @@ public final class RearCameraGapPreferences {
             FailureDiagnostics.INSTANCE.record(appContext, new FailureDiagnostics.Record(
                     java.util.UUID.randomUUID().toString(), timestampMs,
                     FailureDiagnostics.Feature.DISPLAY, FailureDiagnostics.Entry.PAGE,
-                    !supported ? FailureDiagnostics.Stage.DISPLAY_CONDITION : FailureDiagnostics.Stage.CONFIGURATION,
+                    !applicable ? FailureDiagnostics.Stage.DISPLAY_CONDITION : FailureDiagnostics.Stage.CONFIGURATION,
                     !supported || !applicable ? FailureDiagnostics.Outcome.SKIPPED : FailureDiagnostics.Outcome.UNCONFIRMED,
                     !supported ? FailureDiagnostics.Reason.DISPLAY_UNSUPPORTED
                             : !applicable ? FailureDiagnostics.Reason.DISPLAY_CONDITION_UNMET

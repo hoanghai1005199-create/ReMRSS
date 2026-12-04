@@ -2,15 +2,7 @@ package top.zainzh.rearscreen
 
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -49,7 +41,7 @@ class WallpaperDiagnosticComposeTest {
         createSlot(themeManagerRoot, lostReplySlot, initial)
         createSlot(themeManagerRoot, conflictSlot, initial)
         createSlot(themeManagerRoot, deniedSlot, initial)
-        createSlot(themeManagerRoot, invalidSlot, "not-a-zip".toByteArray())
+        createSlot(themeManagerRoot, invalidSlot, archiveWithoutAiCarrier())
         val service = FakeWallpaperService(files)
         val viewport = AiRearWallpaperArchive.Viewport(976, 596, 296, 12, 0, 10)
         val component = "example.app/example.app.MainActivity"
@@ -114,21 +106,38 @@ class WallpaperDiagnosticComposeTest {
 
         val invalidOperation = UUID.randomUUID().toString()
         val invalidConnection = AiRearWallpaperConnection(service) { true }
+        var unsupportedArchive = false
         try {
             AiRearWallpaperJournal(File(root, "invalid-journal"), invalidConnection).apply(invalidSlot, renderer)
             throw AssertionError("the invalid source must fail archive validation before journal publication")
-        } catch (_: AiRearWallpaperArchive.UnsupportedFormat) { }
+        } catch (failure: Exception) {
+            unsupportedArchive = FailureDiagnostics.unsupportedWallpaperFormat(failure) != null
+            assertTrue("archive validation should return the typed unsupported-format result", unsupportedArchive)
+        }
         assertFalse(invalidConnection.backupConfirmed)
         FailureDiagnostics.recordWallpaperTransaction(compose.activity.applicationContext, invalidOperation,
             FailureDiagnostics.Entry.WALLPAPER_STUDIO, restoring = false, connection = invalidConnection,
-            succeeded = false, readBackConfirmed = false, unsupportedArchive = true)
+            succeeded = false, readBackConfirmed = false, unsupportedArchive = unsupportedArchive)
 
-        openReport()
-        compose.onNodeWithText(compose.activity.getString(R.string.compat_share)).assertIsDisplayed().performClick()
-        val reportFile = File(compose.activity.cacheDir, "diagnostics/Yingqiao-compatibility.json")
-        compose.waitUntil(5_000) { reportFile.isFile }
-        val reportText = reportFile.readText()
-        val records = JSONObject(reportText).getJSONObject("failureRecords").getJSONArray("records")
+        val incompleteOperation = UUID.randomUUID().toString()
+        val incompleteRoot = File(root, "incomplete-journal").apply { mkdirs() }
+        File(incompleteRoot, "active").mkdirs() // A published active directory missing its slot is incomplete.
+        val incompleteConnection = AiRearWallpaperConnection(service) { true }
+        var backupIncomplete = false
+        try {
+            AiRearWallpaperJournal(incompleteRoot, incompleteConnection).restore()
+            throw AssertionError("restore must reject an incomplete active journal")
+        } catch (failure: Exception) {
+            backupIncomplete = FailureDiagnostics.wallpaperBackupIncomplete(failure)
+            assertTrue("restore should preserve the typed backup-incomplete result", backupIncomplete)
+        }
+        FailureDiagnostics.recordWallpaperTransaction(compose.activity.applicationContext, incompleteOperation,
+            FailureDiagnostics.Entry.WALLPAPER_STUDIO, restoring = true, connection = incompleteConnection,
+            succeeded = false, readBackConfirmed = false, backupIncomplete = backupIncomplete)
+
+        val report = DiagnosticsReportUi(compose, compose.activity).openAndShareReport()
+        val reportText = report.toString()
+        val records = report.getJSONObject("failureRecords").getJSONArray("records")
         val conflict = (0 until records.length()).map(records::getJSONObject)
             .first { it.getString("operationId") == conflictOperation }
         assertEquals("restore", conflict.getString("stage"))
@@ -145,8 +154,18 @@ class WallpaperDiagnosticComposeTest {
             .map(denied.getJSONArray("evidence")::getString).contains("source_not_written"))
         val invalid = (0 until records.length()).map(records::getJSONObject)
             .first { it.getString("operationId") == invalidOperation }
+        assertEquals("unsupported_archive", invalid.getString("reason"))
+        assertEquals("rejected", invalid.getString("outcome"))
+        assertTrue((0 until invalid.getJSONArray("evidence").length())
+            .map(invalid.getJSONArray("evidence")::getString).contains("source_not_written"))
         assertFalse((0 until invalid.getJSONArray("evidence").length())
             .map(invalid.getJSONArray("evidence")::getString).contains("backup_confirmed"))
+        val incomplete = (0 until records.length()).map(records::getJSONObject)
+            .first { it.getString("operationId") == incompleteOperation }
+        assertEquals("backup_incomplete", incomplete.getString("reason"))
+        assertEquals("failed", incomplete.getString("outcome"))
+        assertFalse((0 until incomplete.getJSONArray("evidence").length())
+            .map(incomplete.getJSONArray("evidence")::getString).contains("backup_confirmed"))
         assertEquals("write", lost.getString("stage"))
         assertEquals("unconfirmed", lost.getString("outcome"))
         assertTrue((0 until lost.getJSONArray("evidence").length())
@@ -155,28 +174,9 @@ class WallpaperDiagnosticComposeTest {
             .map(lost.getJSONArray("evidence")::getString).contains("write_confirmed"))
         assertFalse(reportText.contains(root.absolutePath))
 
-        val uri = androidx.core.content.FileProvider.getUriForFile(compose.activity,
-            "${BuildConfig.APPLICATION_ID}.updates", reportFile)
-        compose.activity.contentResolver.openInputStream(uri).use { input ->
-            assertTrue(input != null)
-            assertEquals("unconfirmed", JSONObject(input!!.bufferedReader().readText())
-                .getJSONObject("failureRecords").getJSONArray("records").let { events ->
-                    (0 until events.length()).map(events::getJSONObject)
-                        .first { it.getString("operationId") == lostOperation }.getString("outcome")
-                })
-        }
+        assertEquals("unconfirmed", (0 until records.length()).map(records::getJSONObject)
+            .first { it.getString("operationId") == lostOperation }.getString("outcome"))
         root.deleteRecursively()
-    }
-
-    private fun openReport() {
-        compose.onNodeWithContentDescription(NativeStrings.get(compose.activity, "nav_settings")).performClick()
-        compose.onNodeWithTag("settings_list")
-            .performScrollToNode(hasText(NativeStrings.get(compose.activity, "diagnostics")))
-        compose.onNodeWithText(NativeStrings.get(compose.activity, "diagnostics")).performClick()
-        compose.waitUntil(15_000) {
-            compose.onAllNodesWithText(compose.activity.getString(R.string.compat_share))
-                .fetchSemanticsNodes().isNotEmpty()
-        }
     }
 
     private fun createSlot(themeManagerRoot: File, id: String, bytes: ByteArray) {
@@ -199,6 +199,14 @@ class WallpaperDiagnosticComposeTest {
             zip.closeEntry()
             zip.putNextEntry(ZipEntry("assets/ai/ai.mp4"))
             zip.write(byteArrayOf(1, 3, 5, label.length.toByte()))
+            zip.closeEntry()
+        }
+    }.toByteArray()
+
+    private fun archiveWithoutAiCarrier(): ByteArray = ByteArrayOutputStream().also { bytes ->
+        ZipOutputStream(bytes).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.xml"))
+            zip.write("<Widget version=\"2\" screenWidth=\"1080\"></Widget>".toByteArray())
             zip.closeEntry()
         }
     }.toByteArray()
