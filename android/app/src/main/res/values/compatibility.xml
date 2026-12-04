@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="compat_collecting">Collecting diagnostics…</string>
-    <string name="compat_diagnostics_help">Includes device, display and touch capabilities, and recent compatibility errors.\nNo notification content. Share after reproducing the issue.</string>
+    <string name="compat_diagnostics_help">Includes device, display and touch capabilities, and saved compatibility errors.\nNo notification content. Share this saved report; you do not need to reproduce the issue.</string>
     <string name="compat_share">Share report</string>
     <string name="compat_copy">Copy report</string>
     <string name="compat_summary">Device: %1$s\nAndroid %2$s (API %3$d)\nYingqiao: %4$s\nRear display: %5$s\nCasting: %6$s</string>
     <string name="compat_not_detected">Not detected</string>
     <string name="compat_virtual">Virtual</string>
     <string name="compat_direct">Direct</string>
-    <string name="compat_record_coverage_range">Failure records cover the last 72 hours, from %1$s to %2$s.</string>
-    <string name="compat_record_coverage_empty">No recorded failures in the last 72 hours.</string>
+    <string name="compat_record_coverage_range">Failure records are retained for up to 72 hours. This report covers %1$s to %2$s.</string>
+    <string name="compat_record_coverage_empty">No retained failure records are available for the last 72 hours.</string>
     <string name="compat_record_unobserved_features">No failure events were recorded for: %1$s.</string>
     <string name="compat_record_trimmed">Some older or over-capacity records were trimmed.</string>
     <string name="compat_record_store_unavailable">The local failure-record store could not be read.</string>

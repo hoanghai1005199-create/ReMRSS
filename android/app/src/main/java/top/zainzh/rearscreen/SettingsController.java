@@ -692,7 +692,6 @@ final class SettingsController {
                 summary = activity.getString(R.string.compat_summary, data.optString("model"), data.optString("android"),
                         data.optInt("sdk"), data.optString("version"), id < 0 ? activity.getString(R.string.compat_not_detected) : Integer.toString(id),
                         data.optBoolean("virtualCasting") ? activity.getString(R.string.compat_virtual) : activity.getString(R.string.compat_direct));
-                if (data.has("serviceError")) summary += "\n" + data.optString("serviceError");
                 org.json.JSONObject failureRecords = data.optJSONObject("failureRecords");
                 if (failureRecords != null) summary += "\n" + failureCoverageSummary(failureRecords);
                 org.json.JSONArray capabilityGaps = capabilities == null ? null : capabilities.optJSONArray("knownGaps");

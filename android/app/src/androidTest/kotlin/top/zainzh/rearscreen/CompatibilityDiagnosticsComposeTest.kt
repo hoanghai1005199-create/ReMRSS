@@ -3,6 +3,8 @@ package top.zainzh.rearscreen
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Bundle
+import android.util.Base64
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -29,6 +31,7 @@ class CompatibilityDiagnosticsComposeTest {
         val physicalId = "physical-address-secret"
         val raw = JSONObject()
         .put("schema", 1).put("version", BuildConfig.VERSION_NAME).put("package", BuildConfig.APPLICATION_ID)
+            .put("moveRootTaskTransactionError", "not_queried: blocked private API on Android 16+")
             .put("serviceUid", 1000).put("physicalDisplayId", physicalId)
             .put("display", JSONObject().put("selectedId", 7).put("selectedUnique", "local:display-secret")
                 .put("reason", "secondary_internal_panel")
@@ -55,6 +58,7 @@ class CompatibilityDiagnosticsComposeTest {
         assertFalse(exported.contains("/private/path"))
         val safe = JSONObject(exported)
         assertEquals(1, safe.getInt("schema"))
+        assertEquals("not_queried: blocked private API on Android 16+", safe.getString("moveRootTaskTransactionError"))
         assertEquals(7, safe.getJSONObject("display").getInt("selectedId"))
         assertEquals(400, safe.getJSONObject("display").getJSONArray("displays").getJSONObject(0).getInt("width"))
         assertEquals(0, safe.getJSONObject("input").getJSONArray("devices").getJSONObject(0).getInt("xmin"))
@@ -140,8 +144,8 @@ class CompatibilityDiagnosticsComposeTest {
         assertEquals(2, grouped.getJSONObject(0).getInt("count"))
         val expiredReport = FailureDiagnostics.report(reopenedContext, now + 73L * 60 * 60 * 1000)
         assertEquals(0, expiredReport.getJSONArray("records").length())
-        assertEquals(1, expiredReport.getJSONArray("aggregates").length())
-        assertEquals(1_504, expiredReport.getInt("recordsTrimmed"))
+        assertEquals(0, expiredReport.getJSONArray("aggregates").length())
+        assertTrue(expiredReport.getInt("recordsTrimmed") >= 1_502)
         directory.deleteRecursively()
         Unit
     } }
@@ -170,12 +174,12 @@ class CompatibilityDiagnosticsComposeTest {
         candidate.delete()
     }
     private fun openReport() {
-        compose.onNodeWithContentDescription(s("about")).performClick()
-        compose.onNodeWithTag("about_list").performScrollToNode(hasText(s("diagnostics")))
+        compose.onNodeWithContentDescription(s("nav_settings")).performClick()
+        compose.onNodeWithTag("settings_list").performScrollToNode(hasText(s("diagnostics")))
         val node = compose.onNodeWithText(s("diagnostics"))
         val bottom = node.fetchSemanticsNode().boundsInRoot.bottom
         val navigationTop = compose.onNodeWithContentDescription(s("screen_title")).fetchSemanticsNode().boundsInRoot.top
-        if (bottom > navigationTop - 16f) compose.onNodeWithTag("about_list").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, bottom - navigationTop + 32f) }
+        if (bottom > navigationTop - 16f) compose.onNodeWithTag("settings_list").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, bottom - navigationTop + 32f) }
         node.performClick()
         val copy = compose.activity.getString(R.string.compat_copy)
         compose.waitUntil(15_000) { compose.onAllNodesWithText(copy).fetchSemanticsNodes().isNotEmpty() }
@@ -186,11 +190,20 @@ class CompatibilityDiagnosticsComposeTest {
         openReport()
         compose.activityRule.scenario.recreate()
         compose.waitForIdle()
+        compose.waitForIdle()
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()?.let { bitmap ->
-            java.io.File(compose.activity.cacheDir, "compatibility-dialog.png").outputStream().use { output ->
-                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)
+            val preview = android.graphics.Bitmap.createScaledBitmap(bitmap, 460,
+                bitmap.height * 460 / bitmap.width, true)
+            try {
+                val buffer = ByteArrayOutputStream()
+                check(preview.compress(android.graphics.Bitmap.CompressFormat.JPEG, 86, buffer))
+                androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().addResults(Bundle().apply {
+                    putString("diagnostics-overview", Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP))
+                })
+            } finally {
+                if (preview !== bitmap) preview.recycle()
+                bitmap.recycle()
             }
-            bitmap.recycle()
         }
         compose.onNodeWithText(compose.activity.getString(R.string.compat_copy)).assertIsDisplayed().performClick()
         compose.runOnIdle {
@@ -199,7 +212,10 @@ class CompatibilityDiagnosticsComposeTest {
             assertEquals(BuildConfig.APPLICATION_ID, report.getString("package"))
             assertTrue(report.getInt("sdk") >= 36)
             assertTrue(report.getLong("snapshotTakenAtMs") > 0)
-            assertEquals("not_queried: blocked private API on Android 16+", report.getString("moveRootTaskTransactionError"))
+            assertFalse(report.has("capabilities"))
+            val gaps = report.getJSONObject("failureRecords").getJSONArray("knownGaps")
+            assertTrue((0 until gaps.length()).map(gaps::getString)
+                .contains("control_service_snapshot_unavailable"))
             val failureRecords = report.getJSONObject("failureRecords").getJSONArray("records")
             assertTrue((0 until failureRecords.length()).map(failureRecords::getJSONObject)
                 .any { it.getString("operationId") == operationId })

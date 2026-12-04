@@ -101,7 +101,7 @@ internal object FailureDiagnostics {
             if (!inWindow(record.timestampMs, now)) return
             val existing = read(file)
             val keptRecords = existing.records.filter { inWindow(it.timestampMs, now) }.toMutableList()
-            val keptAggregates = existing.aggregates.filter { it.windowEndMs >= now - WINDOW_MS }
+            val keptAggregates = existing.aggregates.filter { it.windowStartMs >= now - WINDOW_MS }
             val expired = existing.records.size - keptRecords.size + existing.aggregates.size - keptAggregates.size
             val priorIndex = keptRecords.indexOfFirst { it.operationId == record.operationId }
             if (priorIndex < 0) {
@@ -123,11 +123,12 @@ internal object FailureDiagnostics {
             val file = File(context.noBackupFilesDir, FILE_NAME)
             val existing = read(file)
             val keptRecords = existing.records.filter { inWindow(it.timestampMs, now) }
-            val keptAggregates = existing.aggregates.filter { it.windowEndMs >= now - WINDOW_MS }.toMutableList()
+            val keptAggregates = existing.aggregates.filter { it.windowStartMs >= now - WINDOW_MS }.toMutableList()
             val expired = existing.records.size - keptRecords.size + existing.aggregates.size - keptAggregates.size
             val bucket = timestampMs / AGGREGATE_WINDOW_MS * AGGREGATE_WINDOW_MS
             val index = keptAggregates.indexOfFirst {
-                it.feature == feature && it.entry == entry && it.reason == reason && it.bucketStartMs == bucket
+                it.feature == feature && it.entry == entry && it.reason == reason &&
+                    it.bucketStartMs == bucket && it.appVersion == BuildConfig.VERSION_NAME
             }
             if (index < 0) keptAggregates += AggregateRecord(feature, entry, reason, bucket, timestampMs, timestampMs, 1)
             else keptAggregates[index] = keptAggregates[index].let {
@@ -147,7 +148,7 @@ internal object FailureDiagnostics {
                 .getOrElse { Ledger(storageUnavailable = true) }
         }
         val retainedRecords = ledger.records.filter { it.timestampMs >= nowMs - WINDOW_MS }
-        val retainedAggregates = ledger.aggregates.filter { it.windowEndMs >= nowMs - WINDOW_MS }
+        val retainedAggregates = ledger.aggregates.filter { it.windowStartMs >= nowMs - WINDOW_MS }
         val expired = ledger.records.size - retainedRecords.size + ledger.aggregates.size - retainedAggregates.size
         val kept = trim(retainedRecords, retainedAggregates)
         val observedFeatures = retainedRecords.mapTo(mutableSetOf()) { it.feature }
@@ -190,13 +191,15 @@ internal object FailureDiagnostics {
         val keptAggregates = mutableListOf<AggregateRecord>()
         // Reserve space for the ledger/report envelope so stored and exported event sections stay bounded.
         var bytes = 512
-        for (record in records.sortedWith(compareBy<Record> { priority(it) }.thenByDescending { it.timestampMs })) {
+        val orderedRecords = records.sortedWith(compareBy<Record> { priority(it) }.thenByDescending { it.timestampMs })
+        fun retain(record: Record) {
             val size = jsonSize(record.toJson(), keptRecords.isNotEmpty() || keptAggregates.isNotEmpty())
             if (bytes + size <= MAX_BYTES) {
                 keptRecords += record
                 bytes += size
             }
         }
+        orderedRecords.filter { priority(it) == 0 }.forEach(::retain)
         for (aggregate in aggregates.sortedByDescending { it.windowEndMs }) {
             val size = jsonSize(aggregate.toJson(), keptRecords.isNotEmpty() || keptAggregates.isNotEmpty())
             if (bytes + size <= MAX_BYTES) {
@@ -204,6 +207,7 @@ internal object FailureDiagnostics {
                 bytes += size
             }
         }
+        orderedRecords.filter { priority(it) != 0 }.forEach(::retain)
         return Retained(keptRecords.sortedBy { it.timestampMs }, keptAggregates.sortedBy { it.windowStartMs },
             records.size + aggregates.size - keptRecords.size - keptAggregates.size)
     }
