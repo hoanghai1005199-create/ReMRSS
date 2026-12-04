@@ -7,9 +7,13 @@ import kotlin.math.roundToInt
 import java.util.zip.ZipFile
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import java.util.zip.ZipException
 
 /** Overlays bounded host tiles on the selected local AI carrier. No module XML or caller intents. */
 internal object AiRearWallpaperArchive {
+    /** Candidate validation is an explicit result, not inferred later from arbitrary exception text. */
+    class UnsupportedFormat : IOException()
+
     data class Viewport(val width: Int, val height: Int, val left: Int, val top: Int, val right: Int, val bottom: Int) {
         init {
             require(width in 400..3200 && height in 240..3200)
@@ -80,21 +84,25 @@ internal object AiRearWallpaperArchive {
         require(backdropJpeg == null || backdropJpeg.size in 1..(4 * 1024 * 1024))
         require(if (themeArt == null) grid.isReady(apps::containsKey)
             else themeArt.art.isNotEmpty() && themeArt.validGrid(grid, apps::containsKey))
-        ZipFile(original).use { source ->
-            val manifestEntry = source.getEntry(manifest) ?: throw IOException("NO_WALLPAPER_MANIFEST")
+        val source = try { ZipFile(original) } catch (_: ZipException) { throw UnsupportedFormat() }
+        source.use {
+            val manifestEntry = source.getEntry(manifest) ?: throw UnsupportedFormat()
             if (source.getEntry("var_config.xml")?.isDirectory != false ||
                 source.getEntry("assets/ai/ai.mp4")?.isDirectory != false ||
                 source.entries().asSequence().any { it.name.startsWith(assetPrefix) }) {
-                throw IOException("UNSUPPORTED_AI_WALLPAPER_CARRIER")
+                throw UnsupportedFormat()
             }
-            val originalMarkup = source.getInputStream(manifestEntry).use { it.readNBytes(manifestLimit + 1) }
-            if (originalMarkup.size > manifestLimit) throw IOException("UNSUPPORTED_WALLPAPER_MANIFEST")
-            val root = AiRearWallpaperFiles.document(originalMarkup)
+            val originalMarkup = try {
+                source.getInputStream(manifestEntry).use { it.readNBytes(manifestLimit + 1) }
+            } catch (_: IOException) { throw UnsupportedFormat() }
+            if (originalMarkup.size > manifestLimit) throw UnsupportedFormat()
+            val root = try { AiRearWallpaperFiles.document(originalMarkup) }
+                catch (_: IOException) { throw UnsupportedFormat() }
             val screenWidth = root.getAttribute("screenWidth").toIntOrNull()?.takeIf { it in 400..3200 }
             val xml = originalMarkup.toString(Charsets.UTF_8).trimEnd()
             val closing = "</Widget>"
             if (root.tagName != "Widget" || screenWidth == null || !xml.endsWith(closing)) {
-                throw IOException("UNSUPPORTED_WALLPAPER_MANIFEST")
+                throw UnsupportedFormat()
             }
             val scale = screenWidth.toDouble() / physical.width
             val h = (physical.height * scale).roundToInt()

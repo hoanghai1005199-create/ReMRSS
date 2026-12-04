@@ -8,4 +8,20 @@
     <string name="compat_not_detected">未识别</string>
     <string name="compat_virtual">虚拟投放</string>
     <string name="compat_direct">直接投放</string>
+    <string name="compat_record_coverage_range">故障记录覆盖最近 72 小时：%1$s 至 %2$s。</string>
+    <string name="compat_record_coverage_empty">最近 72 小时内没有已记录的故障。</string>
+    <string name="compat_record_unobserved_features">尚无故障记录的功能：%1$s。</string>
+    <string name="compat_record_trimmed">较早或超出容量的记录已裁剪。</string>
+    <string name="compat_record_store_unavailable">无法读取本机故障记录。</string>
+    <string name="compat_record_service_unavailable">控制服务快照不可用，已留存的故障记录仍可查看。</string>
+    <string name="compat_capability_details_incomplete">部分控制服务能力信息不可用。</string>
+    <string name="compat_record_feature_cast">投放</string>
+    <string name="compat_record_feature_display">背屏显示</string>
+    <string name="compat_record_feature_charging">充电</string>
+    <string name="compat_record_feature_notification">通知</string>
+    <string name="compat_record_feature_wallpaper">壁纸</string>
+    <string name="compat_record_feature_screenshot">截图</string>
+    <string name="compat_record_feature_recording">录屏</string>
+    <string name="compat_record_feature_mod">模块</string>
+    <string name="compat_record_feature_update">更新</string>
 </resources>

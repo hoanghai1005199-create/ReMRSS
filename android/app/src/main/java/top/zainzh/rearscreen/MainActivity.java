@@ -364,6 +364,7 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                     case "getCompatibilityDiagnostics": {
                         try {
                         org.json.JSONObject report = new org.json.JSONObject();
+                        report.put("snapshotTakenAtMs", System.currentTimeMillis());
                         boolean running = Shizuku.pingBinder();
                         report.put("package", getPackageName()).put("version", BuildConfig.VERSION_NAME)
                                 .put("device", Build.DEVICE).put("model", Build.MODEL)
@@ -375,11 +376,17 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                                 .put("shizukuUid", running ? Shizuku.getUid() : -1).put("shizukuVersion", running ? Shizuku.getVersion() : -1)
                                 .put("connection", TaskServiceManager.diagnostics()).put("taskServiceReady", isTaskServiceReady());
                         if (taskService != null) {
-                            try { report.put("capabilities", new org.json.JSONObject(taskService.getCompatibilityDiagnostics())); }
-                            catch (Exception e) { report.put("serviceError", e.toString()); }
-                        } else report.put("serviceError", "Control service not connected");
-                        result.success(report.toString(2));
-                        } catch (Exception e) { result.error("DIAGNOSTICS", e.toString(), null); }
+                            try {
+                                report.put("capabilities", CompatibilityDiagnosticsExport.project(
+                                        new org.json.JSONObject(taskService.getCompatibilityDiagnostics())));
+                            } catch (Exception e) { report.put("serviceError", "unavailable"); }
+                        } else report.put("serviceError", "unavailable");
+                        org.json.JSONObject failures = FailureDiagnostics.report(this);
+                        if (report.has("serviceError")) failures.getJSONArray("knownGaps")
+                                .put("control_service_snapshot_unavailable");
+                        report.put("failureRecords", failures);
+                        result.success(report.toString());
+                        } catch (Exception e) { result.error("DIAGNOSTICS", "unavailable", null); }
                         break;
                     }
 

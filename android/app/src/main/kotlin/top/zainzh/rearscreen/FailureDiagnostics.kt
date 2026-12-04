@@ -1,0 +1,280 @@
+package top.zainzh.rearscreen
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+/** Typed, host-owned evidence for feature operations. Payload values cannot carry source content. */
+internal object FailureDiagnostics {
+    private const val WINDOW_MS = 72L * 60 * 60 * 1000
+    private const val AGGREGATE_WINDOW_MS = 15L * 60 * 1000
+    private const val MAX_BYTES = 256 * 1024
+    private const val FILE_NAME = "feature-diagnostics.json"
+    private val storeLock = Any()
+
+    enum class Feature { CAST, DISPLAY, CHARGING, NOTIFICATION, WALLPAPER, SCREENSHOT, RECORDING, MOD, UPDATE }
+    enum class Entry { PAGE, TILE, URI, BACKGROUND, WALLPAPER_STUDIO, MOD_INSTALLER, UPDATE_SCREEN }
+    enum class Stage {
+        TRIGGERED, CONNECTING, AUTHORIZING, SERVICE_READY, CANDIDATE_FORMAT_VALIDATION,
+        BACKUP, WRITE, READ_BACK, RESTORE, PREPARE, START, RENDER, STOP, ENCODE, SAVE, VERIFY, HANDOFF
+    }
+    enum class Outcome { COMPLETED, SKIPPED, REJECTED, PARTIAL, FAILED, UNCONFIRMED }
+    enum class Reason {
+        UNSUPPORTED_ARCHIVE, PERMISSION_DENIED, SERVICE_DISCONNECTED, CAPABILITY_UNAVAILABLE,
+        RESOURCE_BUSY, TIMEOUT, VALIDATION_FAILED, STORAGE_FAILED, UNKNOWN
+    }
+    enum class Evidence { SOURCE_NOT_WRITTEN, BACKUP_CONFIRMED, WRITE_CONFIRMED, READ_BACK_CONFIRMED }
+
+    data class Record(
+        val operationId: String,
+        val timestampMs: Long,
+        val feature: Feature,
+        val entry: Entry,
+        val stage: Stage,
+        val outcome: Outcome,
+        val reason: Reason,
+        val evidence: Set<Evidence>,
+        val appVersion: String = BuildConfig.VERSION_NAME,
+    ) {
+        fun toJson() = JSONObject()
+            .put("operationId", operationId)
+            .put("timestampMs", timestampMs)
+            .put("appVersion", appVersion)
+            .put("feature", feature.name.lowercase())
+            .put("entry", entry.name.lowercase())
+            .put("stage", stage.name.lowercase())
+            .put("outcome", outcome.name.lowercase())
+            .put("reason", reason.name.lowercase())
+            .put("evidence", JSONArray().apply { evidence.sortedBy { it.name }.forEach { put(it.name.lowercase()) } })
+    }
+
+    /** Repeated routine events can share a typed feature/reason/entry time bucket. */
+    data class AggregateRecord(
+        val feature: Feature,
+        val entry: Entry,
+        val reason: Reason,
+        val bucketStartMs: Long,
+        val windowStartMs: Long,
+        val windowEndMs: Long,
+        val count: Int,
+        val appVersion: String = BuildConfig.VERSION_NAME,
+    ) {
+        fun toJson() = JSONObject()
+            .put("feature", feature.name.lowercase())
+            .put("entry", entry.name.lowercase())
+            .put("reason", reason.name.lowercase())
+            .put("bucketStartMs", bucketStartMs)
+            .put("windowStartMs", windowStartMs)
+            .put("windowEndMs", windowEndMs)
+            .put("count", count)
+            .put("appVersion", appVersion)
+    }
+
+    /** The exact typed pre-write rejection drives both the safe hint and its stored evidence. */
+    fun recordWallpaperFormatRejected(
+        context: Context,
+        operationId: String = UUID.randomUUID().toString(),
+        failure: Throwable,
+    ): Boolean {
+        if (unsupportedWallpaperFormat(failure) == null) return false
+        if (!validOperationId(operationId)) return true
+        record(context, Record(operationId, System.currentTimeMillis(), Feature.WALLPAPER,
+            Entry.WALLPAPER_STUDIO, Stage.CANDIDATE_FORMAT_VALIDATION, Outcome.REJECTED,
+            Reason.UNSUPPORTED_ARCHIVE, setOf(Evidence.SOURCE_NOT_WRITTEN)))
+        return true
+    }
+
+    fun unsupportedWallpaperFormat(failure: Throwable): AiRearWallpaperArchive.UnsupportedFormat? =
+        generateSequence(failure as Throwable?) { it.cause }
+            .take(8)
+            .filterIsInstance<AiRearWallpaperArchive.UnsupportedFormat>()
+            .firstOrNull()
+
+    /** A repeated stage for one operation replaces the prior state and accumulates confirmed evidence. */
+    fun record(context: Context, record: Record) {
+        if (!validOperationId(record.operationId) || !validVersion(record.appVersion)) return
+        synchronized(storeLock) { runCatching {
+            val file = File(context.noBackupFilesDir, FILE_NAME)
+            val now = System.currentTimeMillis()
+            if (!inWindow(record.timestampMs, now)) return
+            val existing = read(file)
+            val keptRecords = existing.records.filter { inWindow(it.timestampMs, now) }.toMutableList()
+            val keptAggregates = existing.aggregates.filter { it.windowEndMs >= now - WINDOW_MS }
+            val expired = existing.records.size - keptRecords.size + existing.aggregates.size - keptAggregates.size
+            val priorIndex = keptRecords.indexOfFirst { it.operationId == record.operationId }
+            if (priorIndex < 0) {
+                keptRecords += record
+            } else {
+                val prior = keptRecords[priorIndex]
+                if (prior.feature != record.feature || prior.entry != record.entry || prior.appVersion != record.appVersion) return
+                keptRecords[priorIndex] = record.copy(evidence = prior.evidence + record.evidence)
+            }
+            write(file, Ledger(keptRecords, keptAggregates, existing.evicted + expired))
+        } }
+    }
+
+    /** Aggregate by a fixed 15-minute bucket, never by caller-supplied text or identifier. */
+    fun aggregate(context: Context, feature: Feature, entry: Entry, reason: Reason, timestampMs: Long = System.currentTimeMillis()) {
+        synchronized(storeLock) { runCatching {
+            val now = System.currentTimeMillis()
+            if (!inWindow(timestampMs, now)) return
+            val file = File(context.noBackupFilesDir, FILE_NAME)
+            val existing = read(file)
+            val keptRecords = existing.records.filter { inWindow(it.timestampMs, now) }
+            val keptAggregates = existing.aggregates.filter { it.windowEndMs >= now - WINDOW_MS }.toMutableList()
+            val expired = existing.records.size - keptRecords.size + existing.aggregates.size - keptAggregates.size
+            val bucket = timestampMs / AGGREGATE_WINDOW_MS * AGGREGATE_WINDOW_MS
+            val index = keptAggregates.indexOfFirst {
+                it.feature == feature && it.entry == entry && it.reason == reason && it.bucketStartMs == bucket
+            }
+            if (index < 0) keptAggregates += AggregateRecord(feature, entry, reason, bucket, timestampMs, timestampMs, 1)
+            else keptAggregates[index] = keptAggregates[index].let {
+                it.copy(windowStartMs = minOf(it.windowStartMs, timestampMs),
+                    windowEndMs = maxOf(it.windowEndMs, timestampMs),
+                    count = (it.count + 1).coerceAtMost(Int.MAX_VALUE))
+            }
+            write(file, Ledger(keptRecords, keptAggregates, existing.evicted + expired))
+        } }
+    }
+
+    @JvmOverloads
+    @JvmStatic
+    fun report(context: Context, nowMs: Long = System.currentTimeMillis()): JSONObject {
+        val ledger = synchronized(storeLock) {
+            runCatching { read(File(context.noBackupFilesDir, FILE_NAME)) }
+                .getOrElse { Ledger(storageUnavailable = true) }
+        }
+        val retainedRecords = ledger.records.filter { it.timestampMs >= nowMs - WINDOW_MS }
+        val retainedAggregates = ledger.aggregates.filter { it.windowEndMs >= nowMs - WINDOW_MS }
+        val expired = ledger.records.size - retainedRecords.size + ledger.aggregates.size - retainedAggregates.size
+        val kept = trim(retainedRecords, retainedAggregates)
+        val observedFeatures = retainedRecords.mapTo(mutableSetOf()) { it.feature }
+        retainedAggregates.mapTo(observedFeatures) { it.feature }
+        val unobservedFeatures = JSONArray().apply {
+            Feature.values().filterNot { it in observedFeatures }.forEach { put(it.name.lowercase()) }
+        }
+        val gaps = JSONArray()
+        if (ledger.evicted > 0 || expired > 0 || kept.trimmed > 0) gaps.put("older_or_over_capacity_records_trimmed")
+        if (ledger.storageUnavailable) gaps.put("local_record_store_unavailable")
+        val starts = kept.records.map { it.timestampMs } + kept.aggregates.map { it.windowStartMs }
+        val ends = kept.records.map { it.timestampMs } + kept.aggregates.map { it.windowEndMs }
+        return JSONObject()
+            .put("schemaVersion", 1)
+            .put("windowHours", 72)
+            .put("coverageStartMs", starts.minOrNull() ?: JSONObject.NULL)
+            .put("coverageEndMs", ends.maxOrNull() ?: JSONObject.NULL)
+            .put("unobservedFeatures", unobservedFeatures)
+            .put("knownGaps", gaps)
+            .put("recordsTrimmed", ledger.evicted + expired + kept.trimmed)
+            .put("records", JSONArray().apply { kept.records.forEach { put(it.toJson()) } })
+            .put("aggregates", JSONArray().apply { kept.aggregates.forEach { put(it.toJson()) } })
+    }
+
+    private data class Ledger(
+        val records: List<Record> = emptyList(),
+        val aggregates: List<AggregateRecord> = emptyList(),
+        val evicted: Int = 0,
+        val storageUnavailable: Boolean = false,
+    )
+
+    private data class Retained(
+        val records: List<Record>,
+        val aggregates: List<AggregateRecord>,
+        val trimmed: Int,
+    )
+
+    private fun trim(records: List<Record>, aggregates: List<AggregateRecord>): Retained {
+        val keptRecords = mutableListOf<Record>()
+        val keptAggregates = mutableListOf<AggregateRecord>()
+        // Reserve space for the ledger/report envelope so stored and exported event sections stay bounded.
+        var bytes = 512
+        for (record in records.sortedWith(compareBy<Record> { priority(it) }.thenByDescending { it.timestampMs })) {
+            val size = jsonSize(record.toJson(), keptRecords.isNotEmpty() || keptAggregates.isNotEmpty())
+            if (bytes + size <= MAX_BYTES) {
+                keptRecords += record
+                bytes += size
+            }
+        }
+        for (aggregate in aggregates.sortedByDescending { it.windowEndMs }) {
+            val size = jsonSize(aggregate.toJson(), keptRecords.isNotEmpty() || keptAggregates.isNotEmpty())
+            if (bytes + size <= MAX_BYTES) {
+                keptAggregates += aggregate
+                bytes += size
+            }
+        }
+        return Retained(keptRecords.sortedBy { it.timestampMs }, keptAggregates.sortedBy { it.windowStartMs },
+            records.size + aggregates.size - keptRecords.size - keptAggregates.size)
+    }
+
+    private fun jsonSize(value: JSONObject, hasPrior: Boolean) =
+        value.toString().toByteArray(Charsets.UTF_8).size + if (hasPrior) 1 else 0
+
+    private fun priority(record: Record) = when (record.outcome) {
+        Outcome.FAILED, Outcome.PARTIAL, Outcome.UNCONFIRMED, Outcome.REJECTED -> 0
+        Outcome.COMPLETED, Outcome.SKIPPED -> 1
+    }
+
+    private fun read(file: File): Ledger {
+        if (!file.isFile) return Ledger()
+        if (file.length() > MAX_BYTES) throw IllegalStateException("Feature diagnostic record store exceeds limit")
+        val root = JSONObject(file.readText(Charsets.UTF_8))
+        if (root.optInt("schemaVersion") != 1) return Ledger()
+        val records = mutableListOf<Record>()
+        val recordArray = root.optJSONArray("records") ?: JSONArray()
+        for (index in 0 until recordArray.length()) {
+            runCatching {
+                val value = recordArray.getJSONObject(index)
+                val version = value.getString("appVersion")
+                if (!validVersion(version)) return@runCatching
+                val evidence = value.getJSONArray("evidence")
+                records += Record(value.getString("operationId"), value.getLong("timestampMs"),
+                    Feature.valueOf(value.getString("feature").uppercase()),
+                    Entry.valueOf(value.getString("entry").uppercase()), Stage.valueOf(value.getString("stage").uppercase()),
+                    Outcome.valueOf(value.getString("outcome").uppercase()), Reason.valueOf(value.getString("reason").uppercase()),
+                    buildSet {
+                        for (evidenceIndex in 0 until evidence.length())
+                            add(Evidence.valueOf(evidence.getString(evidenceIndex).uppercase()))
+                    }, version)
+            }
+        }
+        val aggregates = mutableListOf<AggregateRecord>()
+        val aggregateArray = root.optJSONArray("aggregates") ?: JSONArray()
+        for (index in 0 until aggregateArray.length()) {
+            runCatching {
+                val value = aggregateArray.getJSONObject(index)
+                val version = value.getString("appVersion")
+                val count = value.getInt("count")
+                if (!validVersion(version) || count < 1) return@runCatching
+                aggregates += AggregateRecord(Feature.valueOf(value.getString("feature").uppercase()),
+                    Entry.valueOf(value.getString("entry").uppercase()), Reason.valueOf(value.getString("reason").uppercase()),
+                    value.getLong("bucketStartMs"), value.getLong("windowStartMs"),
+                    value.getLong("windowEndMs"), count, version)
+            }
+        }
+        return Ledger(records, aggregates, root.optInt("recordsTrimmed").coerceAtLeast(0))
+    }
+
+    private fun write(file: File, ledger: Ledger) {
+        val retained = trim(ledger.records, ledger.aggregates)
+        val root = JSONObject().put("schemaVersion", 1)
+            .put("recordsTrimmed", ledger.evicted + retained.trimmed)
+            .put("records", JSONArray().apply { retained.records.forEach { put(it.toJson()) } })
+            .put("aggregates", JSONArray().apply { retained.aggregates.forEach { put(it.toJson()) } })
+        val temp = File(file.parentFile, "$FILE_NAME.tmp")
+        temp.writeText(root.toString(), Charsets.UTF_8)
+        if (!temp.renameTo(file)) {
+            temp.delete()
+            throw IllegalStateException("Could not persist feature diagnostics")
+        }
+    }
+
+    private fun inWindow(timestampMs: Long, nowMs: Long) =
+        timestampMs >= nowMs - WINDOW_MS && timestampMs <= nowMs + 5 * 60 * 1000
+
+    private fun validOperationId(value: String) =
+        value.matches(Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"))
+
+    private fun validVersion(value: String) = value.matches(Regex("[A-Za-z0-9][A-Za-z0-9.+_-]{0,79}"))
+}

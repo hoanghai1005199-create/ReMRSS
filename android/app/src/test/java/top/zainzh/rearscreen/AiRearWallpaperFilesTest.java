@@ -137,7 +137,8 @@ public class AiRearWallpaperFilesTest {
 
     @Test public void changedOriginalAndMalformedCandidateNeverOverwrite() throws Exception {
         byte[] bad = new byte[]{8, 6, 0};
-        assertThrows(IOException.class, () -> files.replace("first", new ByteArrayInputStream(initial), new ByteArrayInputStream(bad)));
+        assertThrows(IOException.class,
+                () -> files.replace("first", new ByteArrayInputStream(initial), new ByteArrayInputStream(bad)));
         assertThrows(IOException.class, () -> files.replace("first", new ByteArrayInputStream(bad), new ByteArrayInputStream(archive("new"))));
         assertArrayEquals(initial, Files.readAllBytes(data("first").toPath()));
         assertEquals(2, slot("first").list().length);

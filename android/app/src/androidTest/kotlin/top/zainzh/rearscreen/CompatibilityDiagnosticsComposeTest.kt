@@ -2,6 +2,7 @@ package top.zainzh.rearscreen
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -11,11 +12,163 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class CompatibilityDiagnosticsComposeTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private fun s(key: String) = NativeStrings.get(compose.activity, key)
+
+    @Test fun legacySnapshotKeepsSafeMeasurementsAndDropsPathsIdsAndFreeText() {
+        val physicalId = "physical-address-secret"
+        val raw = JSONObject()
+        .put("schema", 1).put("version", BuildConfig.VERSION_NAME).put("package", BuildConfig.APPLICATION_ID)
+            .put("serviceUid", 1000).put("physicalDisplayId", physicalId)
+            .put("display", JSONObject().put("selectedId", 7).put("selectedUnique", "local:display-secret")
+                .put("reason", "secondary_internal_panel")
+                .put("displays", org.json.JSONArray().put(JSONObject().put("id", 7).put("width", 400)
+                    .put("height", 600).put("unique", "local:display-secret").put("name", "Rear Panel"))))
+            .put("input", JSONObject().put("devices", org.json.JSONArray().put(JSONObject()
+                .put("path", "/dev/input/event-secret").put("name", "serial-secret")
+                .put("xmin", 0).put("xmax", 1000).put("eligible", true)))
+                .put("selected", "/dev/input/event-secret"))
+            .put("inputProxy", JSONObject().put("state", "running").put("id", "session-secret")
+                .put("node", "/dev/input/event-secret").put("events", 4))
+            .put("launchers", org.json.JSONArray().put("com.xiaomi.subscreencenter/.SubScreenLauncher")
+                .put("com.xiaomi.subscreencenter/../../content://secret"))
+            .put("events", org.json.JSONArray().put("1234567890000 scene_launch secret=/private/path")
+                .put("raw exception secret"))
+            .put("inputError", "java.io.IOException: /private/path")
+
+        val exported = CompatibilityDiagnosticsExport.project(raw).toString()
+        assertFalse(exported.contains("physical-address-secret"))
+        assertFalse(exported.contains("display-secret"))
+        assertFalse(exported.contains("/dev/input"))
+        assertFalse(exported.contains("serial-secret"))
+        assertFalse(exported.contains("session-secret"))
+        assertFalse(exported.contains("/private/path"))
+        val safe = JSONObject(exported)
+        assertEquals(1, safe.getInt("schema"))
+        assertEquals(7, safe.getJSONObject("display").getInt("selectedId"))
+        assertEquals(400, safe.getJSONObject("display").getJSONArray("displays").getJSONObject(0).getInt("width"))
+        assertEquals(0, safe.getJSONObject("input").getJSONArray("devices").getJSONObject(0).getInt("xmin"))
+        assertFalse(safe.has("serviceUid"))
+        assertFalse(safe.getJSONObject("inputProxy").has("id"))
+        assertFalse(safe.getJSONObject("inputProxy").has("node"))
+        assertEquals(4, safe.getJSONObject("inputProxy").getInt("events"))
+        assertEquals(1, safe.getJSONArray("launchers").length())
+        assertEquals("1234567890000 scene_launch", safe.getJSONArray("events").getString(0))
+        assertTrue(safe.getJSONArray("knownGaps").length() > 0)
+    }
+
+    @Test fun recordsPersistExpireAndProtectKeyWallpaperFailureAtCapacity() { runBlocking {
+        val directory = java.io.File(compose.activity.cacheDir, "diagnostic-ledger-test").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val context = object : ContextWrapper(compose.activity.applicationContext) {
+            override fun getNoBackupFilesDir() = directory
+        }
+        val now = System.currentTimeMillis()
+        val operationId = "00000000-0000-0000-0000-000000000002"
+        val aggregateId = "00000000-0000-0000-0000-000000000004"
+        val priorVersionId = "00000000-0000-0000-0000-000000000006"
+        withContext(Dispatchers.IO) {
+            FailureDiagnostics.recordWallpaperFormatRejected(context, operationId,
+                AiRearWallpaperArchive.UnsupportedFormat())
+            FailureDiagnostics.record(context, FailureDiagnostics.Record(aggregateId, now,
+                FailureDiagnostics.Feature.WALLPAPER, FailureDiagnostics.Entry.WALLPAPER_STUDIO,
+                FailureDiagnostics.Stage.BACKUP, FailureDiagnostics.Outcome.COMPLETED,
+                FailureDiagnostics.Reason.UNKNOWN, setOf(FailureDiagnostics.Evidence.BACKUP_CONFIRMED)))
+            FailureDiagnostics.record(context, FailureDiagnostics.Record(aggregateId, now + 1,
+                FailureDiagnostics.Feature.WALLPAPER, FailureDiagnostics.Entry.WALLPAPER_STUDIO,
+                FailureDiagnostics.Stage.READ_BACK, FailureDiagnostics.Outcome.UNCONFIRMED,
+                FailureDiagnostics.Reason.TIMEOUT, setOf(FailureDiagnostics.Evidence.WRITE_CONFIRMED)))
+            FailureDiagnostics.record(context, FailureDiagnostics.Record(priorVersionId, now,
+                FailureDiagnostics.Feature.WALLPAPER, FailureDiagnostics.Entry.WALLPAPER_STUDIO,
+                FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.FAILED,
+                FailureDiagnostics.Reason.UNKNOWN, emptySet(), "3.9.0"))
+            FailureDiagnostics.aggregate(context, FailureDiagnostics.Feature.NOTIFICATION,
+                FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Reason.RESOURCE_BUSY, now)
+            FailureDiagnostics.aggregate(context, FailureDiagnostics.Feature.NOTIFICATION,
+                FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Reason.RESOURCE_BUSY, now + 1)
+            FailureDiagnostics.record(context, FailureDiagnostics.Record(
+                "00000000-0000-0000-0000-000000000005", now - 73L * 60 * 60 * 1000,
+                FailureDiagnostics.Feature.WALLPAPER, FailureDiagnostics.Entry.WALLPAPER_STUDIO,
+                FailureDiagnostics.Stage.WRITE, FailureDiagnostics.Outcome.FAILED,
+                FailureDiagnostics.Reason.UNKNOWN, emptySet()))
+            repeat(1_500) {
+                FailureDiagnostics.record(context, FailureDiagnostics.Record(
+                    java.util.UUID.randomUUID().toString(), now,
+                    FailureDiagnostics.Feature.WALLPAPER, FailureDiagnostics.Entry.WALLPAPER_STUDIO,
+                    FailureDiagnostics.Stage.WRITE, FailureDiagnostics.Outcome.COMPLETED,
+                    FailureDiagnostics.Reason.UNKNOWN,
+                    setOf(FailureDiagnostics.Evidence.WRITE_CONFIRMED),
+                ))
+            }
+        }
+
+        val store = java.io.File(directory, "feature-diagnostics.json")
+        assertTrue(store.length() <= 256 * 1024)
+        val reopenedContext = object : ContextWrapper(compose.activity.applicationContext) {
+            override fun getNoBackupFilesDir() = directory
+        }
+        val report = FailureDiagnostics.report(reopenedContext)
+        assertTrue(report.getInt("recordsTrimmed") > 0)
+        val records = report.getJSONArray("records")
+        val compactEventBytes = records.toString().toByteArray().size +
+            report.getJSONArray("aggregates").toString().toByteArray().size
+        assertTrue(compactEventBytes <= 256 * 1024)
+        assertTrue((0 until records.length()).map(records::getJSONObject)
+            .any { it.getString("operationId") == operationId && it.getString("outcome") == "rejected" })
+        val aggregate = (0 until records.length()).map(records::getJSONObject)
+            .first { it.getString("operationId") == aggregateId }
+        assertEquals("read_back", aggregate.getString("stage"))
+        assertEquals("unconfirmed", aggregate.getString("outcome"))
+        assertEquals(2, aggregate.getJSONArray("evidence").length())
+        val priorVersion = (0 until records.length()).map(records::getJSONObject)
+            .first { it.getString("operationId") == priorVersionId }
+        assertEquals("3.9.0", priorVersion.getString("appVersion"))
+        val grouped = report.getJSONArray("aggregates")
+        assertEquals(1, grouped.length())
+        assertEquals(2, grouped.getJSONObject(0).getInt("count"))
+        val expiredReport = FailureDiagnostics.report(reopenedContext, now + 73L * 60 * 60 * 1000)
+        assertEquals(0, expiredReport.getJSONArray("records").length())
+        assertEquals(1, expiredReport.getJSONArray("aggregates").length())
+        assertEquals(1_504, expiredReport.getInt("recordsTrimmed"))
+        directory.deleteRecursively()
+        Unit
+    } }
+
+    private fun rejectUnsupportedCarrier(operationId: String) {
+        val candidate = File(compose.activity.cacheDir, "format-reject-$operationId.zip")
+        ZipOutputStream(candidate.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.xml"))
+            zip.write("<Widget/>".toByteArray())
+            zip.closeEntry()
+        }
+        val original = candidate.readBytes()
+        val output = ByteArrayOutputStream()
+        val component = "example.app/example.app.MainActivity"
+        val failure = assertThrows(AiRearWallpaperArchive.UnsupportedFormat::class.java) {
+            AiRearWallpaperArchive.write(candidate, output,
+                AiRearWallpaperArchive.Viewport(976, 596, 0, 0, 0, 0),
+                AiRearGrid().bind(0, component), mapOf(component to AiRearWallpaperArchive.Badge("Demo")),
+                AiRearWallpaperArchive.Badge("All"), null,
+                AiRearWallpaperArchive.Activation(BuildConfig.APPLICATION_ID,
+                    AiRearWallpaperActivationActivity::class.java.name, "0123456789abcdef0123456789abcdef"))
+        }
+        assertTrue(FailureDiagnostics.recordWallpaperFormatRejected(compose.activity, operationId, failure))
+        assertEquals(0, output.size())
+        assertArrayEquals(original, candidate.readBytes())
+        candidate.delete()
+    }
     private fun openReport() {
         compose.onNodeWithContentDescription(s("about")).performClick()
         compose.onNodeWithTag("about_list").performScrollToNode(hasText(s("diagnostics")))
@@ -28,6 +181,8 @@ class CompatibilityDiagnosticsComposeTest {
         compose.waitUntil(15_000) { compose.onAllNodesWithText(copy).fetchSemanticsNodes().isNotEmpty() }
     }
     @Test fun reportSurvivesRecreationAndCanBeCopiedWithoutShizuku() {
+        val operationId = "00000000-0000-0000-0000-000000000003"
+        rejectUnsupportedCarrier(operationId)
         openReport()
         compose.activityRule.scenario.recreate()
         compose.waitForIdle()
@@ -43,17 +198,39 @@ class CompatibilityDiagnosticsComposeTest {
             val report = JSONObject(clipboard.primaryClip!!.getItemAt(0).coerceToText(compose.activity).toString())
             assertEquals(BuildConfig.APPLICATION_ID, report.getString("package"))
             assertTrue(report.getInt("sdk") >= 36)
+            assertTrue(report.getLong("snapshotTakenAtMs") > 0)
             assertEquals("not_queried: blocked private API on Android 16+", report.getString("moveRootTaskTransactionError"))
+            val failureRecords = report.getJSONObject("failureRecords").getJSONArray("records")
+            assertTrue((0 until failureRecords.length()).map(failureRecords::getJSONObject)
+                .any { it.getString("operationId") == operationId })
             assertTrue(report.has("virtualCasting"))
             assertFalse(report.has("notificationContent"))
         }
     }
     @Test fun reportCanBeSharedAsAReadableJsonFile() {
+        // Seed the same typed event emitted by the wallpaper rejection path; the user-facing
+        // report is still obtained only through the existing share UI and FileProvider URI.
+        val operationId = "00000000-0000-0000-0000-000000000001"
+        rejectUnsupportedCarrier(operationId)
         openReport()
         compose.onNodeWithText(compose.activity.getString(R.string.compat_share)).assertIsDisplayed().performClick()
         compose.waitUntil(5_000) { java.io.File(compose.activity.cacheDir, "diagnostics/Yingqiao-compatibility.json").exists() }
         val file = java.io.File(compose.activity.cacheDir, "diagnostics/Yingqiao-compatibility.json")
-        assertEquals(BuildConfig.APPLICATION_ID, JSONObject(file.readText()).getString("package"))
+        val sharedReport = JSONObject(file.readText())
+        assertEquals(BuildConfig.APPLICATION_ID, sharedReport.getString("package"))
+        val records = sharedReport.getJSONObject("failureRecords")
+        assertEquals(1, records.getInt("schemaVersion"))
+        val events = records.getJSONArray("records")
+        val failure = (0 until events.length()).map(events::getJSONObject)
+            .first { it.getString("operationId") == operationId }
+        assertEquals(operationId, failure.getString("operationId"))
+        assertEquals("wallpaper", failure.getString("feature"))
+        assertEquals("candidate_format_validation", failure.getString("stage"))
+        assertEquals("rejected", failure.getString("outcome"))
+        assertEquals("unsupported_archive", failure.getString("reason"))
+        assertTrue((0 until failure.getJSONArray("evidence").length())
+            .map(failure.getJSONArray("evidence")::getString).contains("source_not_written"))
+        assertFalse(file.readText().contains("/storage/emulated/0/Android/data"))
         val uri = androidx.core.content.FileProvider.getUriForFile(compose.activity, "${BuildConfig.APPLICATION_ID}.updates", file)
         compose.activity.contentResolver.openInputStream(uri).use { input ->
             assertNotNull(input)

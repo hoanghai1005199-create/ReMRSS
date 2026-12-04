@@ -693,6 +693,11 @@ final class SettingsController {
                         data.optInt("sdk"), data.optString("version"), id < 0 ? activity.getString(R.string.compat_not_detected) : Integer.toString(id),
                         data.optBoolean("virtualCasting") ? activity.getString(R.string.compat_virtual) : activity.getString(R.string.compat_direct));
                 if (data.has("serviceError")) summary += "\n" + data.optString("serviceError");
+                org.json.JSONObject failureRecords = data.optJSONObject("failureRecords");
+                if (failureRecords != null) summary += "\n" + failureCoverageSummary(failureRecords);
+                org.json.JSONArray capabilityGaps = capabilities == null ? null : capabilities.optJSONArray("knownGaps");
+                if (capabilityGaps != null && capabilityGaps.length() > 0)
+                    summary += "\n" + activity.getString(R.string.compat_capability_details_incomplete);
             } catch (Exception ignored) { }
             String message = activity.getString(R.string.compat_diagnostics_help) + "\n\n" + summary;
             modal.showWithPinnedActions(s("diagnostics"), message,
@@ -701,6 +706,55 @@ final class SettingsController {
                         ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
                         clipboard.setPrimaryClip(ClipData.newPlainText(s("diagnostics"), report)); toast(s("copied"));
                     }, this::showLicense, this::restart, null});
+    }
+
+    private String failureCoverageSummary(org.json.JSONObject failures) {
+        long start = failures.optLong("coverageStartMs", 0L);
+        long end = failures.optLong("coverageEndMs", 0L);
+        String coverage = start > 0L && end >= start
+                ? activity.getString(R.string.compat_record_coverage_range,
+                    java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
+                        java.text.DateFormat.SHORT).format(new java.util.Date(start)),
+                    java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
+                        java.text.DateFormat.SHORT).format(new java.util.Date(end)))
+                : activity.getString(R.string.compat_record_coverage_empty);
+        StringBuilder summary = new StringBuilder(coverage);
+        org.json.JSONArray unobserved = failures.optJSONArray("unobservedFeatures");
+        if (unobserved != null && unobserved.length() > 0) {
+            java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+            for (int i = 0; i < unobserved.length(); i++) {
+                int label = diagnosticFeatureLabel(unobserved.optString(i));
+                if (label != 0) labels.add(activity.getString(label));
+            }
+            if (!labels.isEmpty()) summary.append('\n').append(activity.getString(
+                    R.string.compat_record_unobserved_features, android.text.TextUtils.join("、", labels)));
+        }
+        if (failures.optInt("recordsTrimmed") > 0)
+            summary.append('\n').append(activity.getString(R.string.compat_record_trimmed));
+        org.json.JSONArray gaps = failures.optJSONArray("knownGaps");
+        if (gaps != null) for (int i = 0; i < gaps.length(); i++) {
+            String gap = gaps.optString(i);
+            if ("local_record_store_unavailable".equals(gap))
+                summary.append('\n').append(activity.getString(R.string.compat_record_store_unavailable));
+            else if ("control_service_snapshot_unavailable".equals(gap))
+                summary.append('\n').append(activity.getString(R.string.compat_record_service_unavailable));
+        }
+        return summary.toString();
+    }
+
+    private static int diagnosticFeatureLabel(String feature) {
+        switch (feature) {
+            case "cast": return R.string.compat_record_feature_cast;
+            case "display": return R.string.compat_record_feature_display;
+            case "charging": return R.string.compat_record_feature_charging;
+            case "notification": return R.string.compat_record_feature_notification;
+            case "wallpaper": return R.string.compat_record_feature_wallpaper;
+            case "screenshot": return R.string.compat_record_feature_screenshot;
+            case "recording": return R.string.compat_record_feature_recording;
+            case "mod": return R.string.compat_record_feature_mod;
+            case "update": return R.string.compat_record_feature_update;
+            default: return 0;
+        }
     }
 
     private void shareDiagnostics(String report) {

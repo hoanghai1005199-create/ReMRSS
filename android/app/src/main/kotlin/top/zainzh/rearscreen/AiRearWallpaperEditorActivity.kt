@@ -600,6 +600,7 @@ internal class AiRearWallpaperEditor(
         val template = templateBackground
         val title = slots?.firstOrNull { it.id == placement.id }?.let(::workTitle).orEmpty()
         val configuration = grid
+        val operationId = java.util.UUID.randomUUID().toString()
         fun targetsValid(canCast: (String) -> Boolean): Boolean =
             if (owner == null) configuration.isReady(canCast) else artwork?.validGrid(configuration, canCast) == true
         if (!restore && !targetsValid { options[it]?.canCast == true }) return
@@ -677,11 +678,14 @@ internal class AiRearWallpaperEditor(
                     restore -> getString(R.string.ai_rear_restored)
                     else -> getString(R.string.ai_rear_written_work, title.ifBlank { placement.id.takeLast(6) })
                 }
-            }, onFailure = {
+            }, onFailure = { failure ->
+                val formatRejection = !restore && FailureDiagnostics.recordWallpaperFormatRejected(
+                    applicationContext, operationId, failure)
                 android.util.Log.w("AiRearWallpaper", (if (restore) "restore" else "apply") +
-                    " failed: " + it.javaClass.simpleName +
-                    (it.message?.takeIf { code -> code.matches(Regex("[A-Z_]{4,60}")) }?.let { code -> " " + code } ?: ""))
-                wallpaperError(it, R.string.ai_rear_write_error)
+                    " failed: " + failure.javaClass.simpleName +
+                    (failure.message?.takeIf { code -> code.matches(Regex("[A-Z_]{4,60}")) }?.let { code -> " " + code } ?: ""))
+                if (formatRejection) getString(R.string.ai_rear_format_rejected)
+                else wallpaperError(failure, R.string.ai_rear_write_error)
             })
         }
     }

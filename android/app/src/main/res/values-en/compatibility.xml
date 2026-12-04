@@ -8,4 +8,20 @@
     <string name="compat_not_detected">Not detected</string>
     <string name="compat_virtual">Virtual</string>
     <string name="compat_direct">Direct</string>
+    <string name="compat_record_coverage_range">Failure records cover the last 72 hours, from %1$s to %2$s.</string>
+    <string name="compat_record_coverage_empty">No recorded failures in the last 72 hours.</string>
+    <string name="compat_record_unobserved_features">No failure events were recorded for: %1$s.</string>
+    <string name="compat_record_trimmed">Some older or over-capacity records were trimmed.</string>
+    <string name="compat_record_store_unavailable">The local failure-record store could not be read.</string>
+    <string name="compat_record_service_unavailable">The control-service snapshot is unavailable; saved failure records remain available.</string>
+    <string name="compat_capability_details_incomplete">Some control-service capability details are unavailable.</string>
+    <string name="compat_record_feature_cast">casting</string>
+    <string name="compat_record_feature_display">rear display</string>
+    <string name="compat_record_feature_charging">charging</string>
+    <string name="compat_record_feature_notification">notifications</string>
+    <string name="compat_record_feature_wallpaper">wallpaper</string>
+    <string name="compat_record_feature_screenshot">screenshots</string>
+    <string name="compat_record_feature_recording">recording</string>
+    <string name="compat_record_feature_mod">modules</string>
+    <string name="compat_record_feature_update">updates</string>
 </resources>
