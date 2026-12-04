@@ -38,9 +38,12 @@ class DiagnosticsReportUi(
         return shareReport()
     }
 
-    private fun clickDescription(value: String) = click(find(value, byDescription = true))
+    private fun clickDescription(value: String) {
+        val node = waitForNode(value, byDescription = true)
+        click(node)
+    }
 
-    private fun clickText(value: String) = click(findVisible(value))
+    private fun clickText(value: String) = click(waitForVisibleText(value))
 
     private fun click(node: android.view.accessibility.AccessibilityNodeInfo?) {
         var target = checkNotNull(node) { "Expected diagnostics action is not visible" }
@@ -53,27 +56,49 @@ class DiagnosticsReportUi(
         )) { "Expected diagnostics action must be clickable" }
     }
 
-    private fun waitForText(value: String) = waitFor { find(value, byDescription = false) != null }
+    private fun waitForText(value: String) = waitForNode(value, byDescription = false)
+
+    private fun waitForNode(value: String, byDescription: Boolean): android.view.accessibility.AccessibilityNodeInfo {
+        var found: android.view.accessibility.AccessibilityNodeInfo? = null
+        waitFor {
+            found = find(value, byDescription)
+            found?.let(::hasClickableAncestor) == true
+        }
+        return checkNotNull(found) { uiSummary() }
+    }
+
+    private fun hasClickableAncestor(node: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+        var current: android.view.accessibility.AccessibilityNodeInfo? = node
+        while (current != null) {
+            if (current.isClickable) return true
+            current = current.parent
+        }
+        return false
+    }
+
+    private fun waitForVisibleText(value: String): android.view.accessibility.AccessibilityNodeInfo {
+        var found: android.view.accessibility.AccessibilityNodeInfo? = null
+        waitFor {
+            found = find(value, byDescription = false)
+            if (found == null) {
+                instrumentation.uiAutomation.rootInActiveWindow?.let { root ->
+                    if (scrollForward(root)) instrumentation.waitForIdleSync()
+                }
+            }
+            found?.let(::hasClickableAncestor) == true
+        }
+        return checkNotNull(found) { uiSummary() }
+    }
 
     private fun waitFor(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 15_000
         while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(30)
-        check(condition()) { "Timed out waiting for diagnostics UI" }
+        check(condition()) { "Timed out waiting for diagnostics UI: ${uiSummary()}" }
     }
 
     private fun find(value: String, byDescription: Boolean): android.view.accessibility.AccessibilityNodeInfo? {
         val root = instrumentation.uiAutomation.rootInActiveWindow ?: return null
         return find(root, value, byDescription)
-    }
-
-    private fun findVisible(value: String): android.view.accessibility.AccessibilityNodeInfo? {
-        repeat(15) {
-            find(value, byDescription = false)?.let { return it }
-            val root = instrumentation.uiAutomation.rootInActiveWindow ?: return null
-            if (!scrollForward(root)) return null
-            instrumentation.waitForIdleSync()
-        }
-        return find(value, byDescription = false)
     }
 
     private fun scrollForward(node: android.view.accessibility.AccessibilityNodeInfo): Boolean {
@@ -99,5 +124,20 @@ class DiagnosticsReportUi(
             if (found != null) return found
         }
         return null
+    }
+
+    private fun uiSummary(): String {
+        val root = instrumentation.uiAutomation.rootInActiveWindow
+        val labels = listOf(
+            NativeStrings.get(activity, "nav_settings"),
+            NativeStrings.get(activity, "diagnostics"),
+            activity.getString(R.string.compat_share),
+            activity.getString(R.string.compat_copy),
+            activity.getString(R.string.ui_cancel),
+            activity.getString(R.string.ui_check_updates),
+        )
+        val visible = labels.filter { find(it, byDescription = true) != null || find(it, byDescription = false) != null }
+        return "activity=${activity.javaClass.name}, hasWindowFocus=${activity.hasWindowFocus()}, " +
+            "activeWindow=${root?.packageName}/${root?.className}, visibleKnownControls=$visible"
     }
 }
