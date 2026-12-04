@@ -502,7 +502,12 @@ public class ScreenRecordService extends Service {
                 return;
             }
             remote = taskService;
-            if (remote == null) throw new IllegalStateException("Control service disconnected");
+            if (remote == null) {
+                recordDiagnostic(FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.UNCONFIRMED,
+                        FailureDiagnostics.Reason.UNKNOWN);
+                completePhase(RecordingPhase.START_FAILED);
+                return;
+            }
             try {
                 remote.executeShellCommand("input -d " + RearDisplay.requireId() + " keyevent KEYCODE_WAKEUP");
                 Thread.sleep(200);
@@ -511,11 +516,19 @@ public class ScreenRecordService extends Service {
             }
             if (taskServiceReleased) return;
             String displayId = remote.getRearPhysicalDisplayId();
-            if (displayId == null || !displayId.matches("[0-9]+"))
-                throw new IllegalStateException("Rear physical display unavailable");
+            if (displayId == null || !displayId.matches("[0-9]+")) {
+                recordDiagnostic(FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.FAILED,
+                        FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE);
+                completePhase(RecordingPhase.START_FAILED);
+                return;
+            }
             String executable = remote.executeShellCommandWithResult("command -v screenrecord").trim();
-            if (!executable.matches("/[^\\s]+/screenrecord"))
-                throw new IllegalStateException("Screen recording not available");
+            if (!executable.matches("/[^\\s]+/screenrecord")) {
+                recordDiagnostic(FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.FAILED,
+                        FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE);
+                completePhase(RecordingPhase.START_FAILED);
+                return;
+            }
             String token = java.util.UUID.randomUUID().toString();
             String timestamp = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(new java.util.Date());
             currentVideoPath = "/storage/emulated/0/Movies/" + PrivilegedShellArguments.RECORDING_PREFIX + timestamp + "_" + token.substring(0, 8) + ".mp4";
@@ -526,8 +539,12 @@ public class ScreenRecordService extends Service {
                     + PrivilegedShellArguments.quote(executable) + " --display-id " + displayId
                     + " --bit-rate 20000000 " + PrivilegedShellArguments.quote(currentVideoPath)
                     + " > " + PrivilegedShellArguments.quote(logFile) + " 2>&1 & echo $! > "
-                    + PrivilegedShellArguments.quote(pidFile)))
-                throw new IllegalStateException("Could not launch the recorder");
+                    + PrivilegedShellArguments.quote(pidFile))) {
+                recordDiagnostic(FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.FAILED,
+                        FailureDiagnostics.Reason.UNKNOWN);
+                completePhase(RecordingPhase.START_FAILED);
+                return;
+            }
 
             // Read the PID for this recording, not other screenrecord processes on the device.
             String pid = remote.executeShellCommandWithResult("cat " + PrivilegedShellArguments.quote(pidFile)).trim();
@@ -552,8 +569,8 @@ public class ScreenRecordService extends Service {
             });
         } catch (Exception error) {
             Log.w(TAG, "Could not start rear recording", error);
-            recordDiagnostic(FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.FAILED,
-                    FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE);
+            recordDiagnostic(FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.UNCONFIRMED,
+                    FailureDiagnostics.Reason.UNKNOWN);
             // If the launch got as far as a known PID, keep a stop/retry path on ambiguous readback.
             completePhase(recordPid > 0 ? RecordingPhase.STOP_FAILED : RecordingPhase.START_FAILED);
         } finally {
@@ -606,10 +623,21 @@ public class ScreenRecordService extends Service {
 
     private void finishRecording() {
         if (recordPid <= 0) return;  // Already finalized by the process check.
+        boolean confirmedStopTimeout = false;
         try {
-            if (!ensureTaskServiceConnected()) throw new IllegalStateException("Control service disconnected");
+            if (!ensureTaskServiceConnected()) {
+                recordDiagnostic(FailureDiagnostics.Stage.STOP, FailureDiagnostics.Outcome.FAILED,
+                        FailureDiagnostics.Reason.SERVICE_DISCONNECTED);
+                completePhase(RecordingPhase.STOP_FAILED);
+                return;
+            }
             ITaskService remote = taskService;
-            if (remote == null) throw new IllegalStateException("Control service disconnected");
+            if (remote == null) {
+                recordDiagnostic(FailureDiagnostics.Stage.STOP, FailureDiagnostics.Outcome.FAILED,
+                        FailureDiagnostics.Reason.SERVICE_DISCONNECTED);
+                completePhase(RecordingPhase.STOP_FAILED);
+                return;
+            }
             if (recordingAlive(remote)) {
                 boolean stopped = remote.executeShellCommand(
                         PrivilegedShellArguments.stopRecording(recordPid, currentVideoPath, 2));
@@ -622,14 +650,15 @@ public class ScreenRecordService extends Service {
                         return;
                     }
                 }
-
+                confirmedStopTimeout = true;
                 throw new IllegalStateException("Recorder still running after stop");
             }
             completePhase(completeVideo(remote, RecordingPhase.SAVE_FAILED));
         } catch (Exception error) {
             Log.w(TAG, "Could not stop rear recording", error);
-            recordDiagnostic(FailureDiagnostics.Stage.STOP, FailureDiagnostics.Outcome.FAILED,
-                    FailureDiagnostics.Reason.TIMEOUT);
+            recordDiagnostic(FailureDiagnostics.Stage.STOP,
+                    confirmedStopTimeout ? FailureDiagnostics.Outcome.FAILED : FailureDiagnostics.Outcome.UNCONFIRMED,
+                    confirmedStopTimeout ? FailureDiagnostics.Reason.TIMEOUT : FailureDiagnostics.Reason.UNKNOWN);
             completePhase(RecordingPhase.STOP_FAILED);
         }
     }
@@ -647,11 +676,14 @@ public class ScreenRecordService extends Service {
                         FailureDiagnostics.Reason.UNKNOWN);
                 return RecordingPhase.SAVED;
             }
+            recordDiagnostic(FailureDiagnostics.Stage.SAVE, FailureDiagnostics.Outcome.FAILED,
+                    FailureDiagnostics.Reason.STORAGE_FAILED);
         } catch (Exception error) {
             Log.w(TAG, "Could not verify saved video", error);
+            recordDiagnostic(FailureDiagnostics.Stage.SAVE, FailureDiagnostics.Outcome.UNCONFIRMED,
+                    FailureDiagnostics.Reason.UNKNOWN);
+            return ifUnavailable;
         }
-        recordDiagnostic(FailureDiagnostics.Stage.SAVE, FailureDiagnostics.Outcome.FAILED,
-                FailureDiagnostics.Reason.STORAGE_FAILED);
         return ifUnavailable;
     }
 
