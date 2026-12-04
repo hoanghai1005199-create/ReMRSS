@@ -24,6 +24,8 @@ class DisplayFailureDiagnosticsComposeTest {
         val activity = compose.activity
         val previousReleased = field(activity, "taskServiceReleased") as Boolean
         val previousService = field(activity, "taskService")
+        val taskServiceManager = field(TaskServiceManager::class.java, "INSTANCE")!!
+        val previousManagerBinder = field(taskServiceManager, "binder")
         val binder = Binder()
         var currentDpi = 420
         val fakeService = java.lang.reflect.Proxy.newProxyInstance(
@@ -46,7 +48,11 @@ class DisplayFailureDiagnosticsComposeTest {
             }
         } as ITaskService
         try {
-            setField(activity, "taskServiceReleased", true)
+            // Keep the real action lifecycle active: released activities intentionally drop
+            // callbacks. Seed the manager's already-owned connection with this live fake Binder
+            // so bindTaskService() observes a ready service without connecting to the device.
+            assertFalse(previousReleased)
+            setField(taskServiceManager, "binder", binder)
             setField(activity, "taskService", fakeService)
             val before = displayRecords(activity).map { it.getString("operationId") }.toSet()
             assertEquals(true, runSettingAction("setRearDpi", mapOf("dpi" to 420)))
@@ -75,6 +81,7 @@ class DisplayFailureDiagnosticsComposeTest {
             assertFalse(report.contains("wm density"))
         } finally {
             setField(activity, "taskService", previousService)
+            setField(taskServiceManager, "binder", previousManagerBinder)
             setField(activity, "taskServiceReleased", previousReleased)
         }
     }
@@ -178,6 +185,10 @@ class DisplayFailureDiagnosticsComposeTest {
 
     private fun field(target: Any, name: String): Any? = target.javaClass.getDeclaredField(name).let {
         it.isAccessible = true; it.get(target)
+    }
+
+    private fun field(type: Class<*>, name: String): Any? = type.getDeclaredField(name).let {
+        it.isAccessible = true; it.get(null)
     }
 
     private fun setField(target: Any, name: String, value: Any?) {
