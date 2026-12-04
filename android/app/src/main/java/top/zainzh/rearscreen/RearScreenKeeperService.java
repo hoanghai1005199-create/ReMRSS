@@ -72,6 +72,8 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
     private volatile int latestServiceStartId;
     private volatile long physicalCastOwnerGeneration;
     private volatile PhysicalStopRequest physicalStopRequest;
+    private String returnDiagnosticOperationId;
+    private boolean notificationReturnHandledByController;
 
     private static final class PhysicalStopRequest {
         final String task;
@@ -376,6 +378,12 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
         latestServiceStartId = startId;
         startCommandProcessed = true;
         String requestedSession = intent == null ? null : intent.getStringExtra(VirtualCastUriFlow.EXTRA_SESSION);
+        if (intent != null && "ACTION_RETURN_TO_MAIN".equals(intent.getAction())) {
+            returnDiagnosticOperationId = CastFailureDiagnostics.newOperationId();
+            CastFailureDiagnostics.record(this, returnDiagnosticOperationId, FailureDiagnostics.Entry.NOTIFICATION_ACTION,
+                    FailureDiagnostics.Stage.TRIGGERED, FailureDiagnostics.Outcome.UNCONFIRMED,
+                    FailureDiagnostics.Reason.UNKNOWN, null, null);
+        }
         boolean startsProjection = intent != null && VirtualCastRequest.startsProjection(
                 intent.getAction(), intent.getStringExtra("lastMovedTask"), requestedSession);
         String physicalTaskRequest = startsProjection && requestedSession == null
@@ -396,6 +404,8 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
         }
         if (virtualSessionId != null || requestedSession != null) {
             if ("ACTION_RETURN_TO_MAIN".equals(intent == null ? null : intent.getAction())) {
+                recordNotificationReturn(FailureDiagnostics.Stage.TRIGGERED, FailureDiagnostics.Outcome.UNCONFIRMED,
+                        FailureDiagnostics.Reason.UNKNOWN, FailureDiagnostics.CastMode.VIRTUAL);
                 // A cold stale PendingIntent must never enter legacy global launcher restoration.
                 if (virtualSessionId == null) {
                     if (monitoredTaskInfo != null) return START_NOT_STICKY;
@@ -429,6 +439,8 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
 
         // V14.6: 处理点击通知返回主屏的事件
         if (intent != null && "ACTION_RETURN_TO_MAIN".equals(intent.getAction())) {
+            recordNotificationReturn(FailureDiagnostics.Stage.TRIGGERED, FailureDiagnostics.Outcome.UNCONFIRMED,
+                    FailureDiagnostics.Reason.UNKNOWN, FailureDiagnostics.CastMode.DIRECT);
 
             LegacyDisplayOccupancy.ControlledPhysicalProjectionIdentity controlled =
                     LegacyDisplayOccupancy.controlledPhysicalProjectionForRecovery(this, RearDisplay.requireId());
@@ -454,6 +466,7 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
                         && requestedTask == replacement.getOldTask()
                         && requestedGeneration == replacement.getOldGeneration()
                         && replacement.getToken().equals(intent.getStringExtra("controlledReplacementToken"))) {
+                    notificationReturnHandledByController = true;
                     pendingReplacementRecoveryToken = replacement.getToken();
                     pendingReplacementRecoveryStartId = startId;
                     startForeground(NOTIFICATION_ID, buildNotification());
@@ -470,6 +483,7 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
                 }
             }
             if (controlled != null) {
+                notificationReturnHandledByController = true;
                 pendingControlledReturn = controlled;
                 pendingControlledReturnStartId = startId;
                 startForeground(NOTIFICATION_ID, buildNotification());
@@ -488,7 +502,14 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
                     // 获取应用名
                     String appName = getAppName(packageName);
 
-                    taskService.moveTaskToDisplay(taskId, 0);
+                    boolean moveAccepted = taskService.moveTaskToDisplay(taskId, 0);
+                    boolean exactMain = false;
+                    try { exactMain = moveAccepted && taskService.isTaskOnDisplay(taskId, 0); }
+                    catch (Exception unavailable) { Log.i(TAG, "notification_return_main_readback_unavailable"); }
+                    recordNotificationReturn(FailureDiagnostics.Stage.STOP,
+                            exactMain ? FailureDiagnostics.Outcome.COMPLETED : FailureDiagnostics.Outcome.UNCONFIRMED,
+                            exactMain ? FailureDiagnostics.Reason.UNKNOWN : FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE,
+                            FailureDiagnostics.CastMode.DIRECT);
 
                     // 先移除前台通知
                     stopForeground(Service.STOP_FOREGROUND_REMOVE);
@@ -835,6 +856,10 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
                     owner.getPackageName(), owner.getBaseComponent(), owner.getDisplayId(), owner.getIdentity(),
                     owner.getGeneration());
             new Handler(Looper.getMainLooper()).post(() -> {
+                recordNotificationReturn(FailureDiagnostics.Stage.RESTORE,
+                        result.stopped ? FailureDiagnostics.Outcome.COMPLETED : FailureDiagnostics.Outcome.UNCONFIRMED,
+                        result.stopped ? FailureDiagnostics.Reason.UNKNOWN : FailureDiagnostics.Reason.OCCUPANCY_UNKNOWN,
+                        FailureDiagnostics.CastMode.DIRECT);
                 if (result.stopped) {
                     // A newer Keeper start owns a larger startId; never stop it from this retry.
                     boolean stoppingThisInstance = returnStartId > 0 && stopSelfResult(returnStartId);
@@ -860,6 +885,10 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
         new Thread(() -> {
             boolean recovered = ControlledPhysicalCastOperations.recoverPhysicalReplacement(this, remote);
             new Handler(Looper.getMainLooper()).post(() -> {
+                recordNotificationReturn(FailureDiagnostics.Stage.RESTORE,
+                        recovered ? FailureDiagnostics.Outcome.COMPLETED : FailureDiagnostics.Outcome.UNCONFIRMED,
+                        recovered ? FailureDiagnostics.Reason.UNKNOWN : FailureDiagnostics.Reason.OCCUPANCY_UNKNOWN,
+                        FailureDiagnostics.CastMode.DIRECT);
                 if (recovered) {
                     boolean stoppingThisInstance = recoveryStartId > 0 && stopSelfResult(recoveryStartId);
                     if (stoppingThisInstance) stopForeground(Service.STOP_FOREGROUND_REMOVE);
@@ -869,6 +898,13 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
                 }
             });
         }, "controlled-replacement-recovery").start();
+    }
+
+    private void recordNotificationReturn(FailureDiagnostics.Stage stage, FailureDiagnostics.Outcome outcome,
+            FailureDiagnostics.Reason reason, FailureDiagnostics.CastMode actualMode) {
+        if (returnDiagnosticOperationId == null) return;
+        CastFailureDiagnostics.record(this, returnDiagnosticOperationId, FailureDiagnostics.Entry.NOTIFICATION_ACTION,
+                stage, outcome, reason, null, actualMode);
     }
 
     /**
@@ -898,8 +934,16 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
             instance = null;
             synchronized (VIRTUAL_SESSION_LOCK) { VIRTUAL_SESSION_LOCK.notifyAll(); }
             new Thread(() -> {
-                try { if (remote != null) remote.stopRearVirtualCast(id); }
-                catch (Exception e) { Log.w(TAG, "Virtual cast stop", e); }
+                boolean stopConfirmed = false;
+                try {
+                    if (remote != null) {
+                        remote.stopRearVirtualCast(id);
+                        org.json.JSONObject terminal = new org.json.JSONObject(remote.getRearVirtualCastStatus());
+                        stopConfirmed = id.equals(terminal.optString("id"))
+                                && "stopped".equals(terminal.optString("state"))
+                                && !terminal.optBoolean("outputAvailable", true);
+                    }
+                } catch (Exception e) { Log.w(TAG, "Virtual cast stop", e); }
                 finally {
                     LegacyDisplayOccupancy.PhysicalReplacementJournal replacement =
                             LegacyDisplayOccupancy.physicalReplacementJournal(this);
@@ -910,6 +954,9 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
                     }
                     unbindTaskService();
                 }
+                recordNotificationReturn(FailureDiagnostics.Stage.RESTORE,
+                        stopConfirmed ? FailureDiagnostics.Outcome.COMPLETED : FailureDiagnostics.Outcome.UNCONFIRMED,
+                        FailureDiagnostics.Reason.UNKNOWN, FailureDiagnostics.CastMode.VIRTUAL);
             }, "virtual-cast-stop").start();
             return;
         }
@@ -930,9 +977,11 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
                 && returnRequest.task.equals(monitoredTaskInfo)
                 && returnRequest.ownerGeneration == physicalCastOwnerGeneration;
         boolean launcherRestored = false;
+        boolean launcherRestoreAttempted = false;
         // An explicit return has already made (or deliberately declined) the owner-gated decision.
         // Never issue a second unguarded global restore while this same Keeper is destroyed.
         if (taskService != null && !explicitPhysicalReturn && mayRestoreLauncherOnNaturalExit()) {
+            launcherRestoreAttempted = true;
             try {
                 launcherRestored = taskService.restoreSubScreenLauncherOnly();
                 Thread.sleep(300);
@@ -943,6 +992,15 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
             Log.i(TAG, "explicit physical return owns launcher decision; skip teardown restore");
         } else {
             Log.i(TAG, "current rear owner prevents natural Keeper launcher restore");
+        }
+
+        if (returnDiagnosticOperationId != null && !explicitPhysicalReturn && !notificationReturnHandledByController) {
+            recordNotificationReturn(FailureDiagnostics.Stage.RESTORE,
+                    launcherRestoreAttempted && !launcherRestored ? FailureDiagnostics.Outcome.FAILED
+                            : FailureDiagnostics.Outcome.UNCONFIRMED,
+                    launcherRestoreAttempted && !launcherRestored ? FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE
+                            : FailureDiagnostics.Reason.UNKNOWN,
+                    FailureDiagnostics.CastMode.DIRECT);
         }
 
         // 解绑TaskService

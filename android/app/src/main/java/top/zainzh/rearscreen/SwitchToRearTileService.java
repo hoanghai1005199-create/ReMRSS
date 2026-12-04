@@ -70,6 +70,7 @@ public class SwitchToRearTileService extends TileService {
         boolean executing; // Main-thread state.
         final LegacyDisplayOccupancy.ControlledPhysicalProjectionIdentity controlledOwner;
         final String replacementRecoveryToken;
+        final String diagnosticOperationId = CastFailureDiagnostics.newOperationId();
 
         SwitchRequest(long id, LegacyDisplayOccupancy.ControlledPhysicalProjectionIdentity owner) { this(id, owner, null); }
         SwitchRequest(long id, LegacyDisplayOccupancy.ControlledPhysicalProjectionIdentity owner, String recoveryToken) {
@@ -173,7 +174,7 @@ public class SwitchToRearTileService extends TileService {
             }
             Log.i(TAG, "stage=cast_mode_route virtual=" + RearCastMode.useVirtual(this));
             // Both casting modes share the serial command service, including its live-session guard.
-            Intent command = new Intent(this, UriReceiverActivity.class).setAction(Intent.ACTION_VIEW)
+            Intent command = new Intent(this, CastTileUriActivity.class).setAction(Intent.ACTION_VIEW)
                     .setData(android.net.Uri.parse(BuildConfig.URI_SCHEME + "://switch?current=1"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
                     .putExtra("fromQuickSettings", true);
@@ -244,6 +245,11 @@ public class SwitchToRearTileService extends TileService {
             RearScreenKeeperService.notifyControlledPhysicalRecovery(this, owner.getTaskId(), owner.getGeneration());
             result = new ControlledPhysicalCastOperations.ReturnResult("INDETERMINATE", false);
         }
+        CastFailureDiagnostics.record(this, request.diagnosticOperationId, FailureDiagnostics.Entry.TILE,
+                FailureDiagnostics.Stage.RESTORE,
+                result.stopped ? FailureDiagnostics.Outcome.COMPLETED : FailureDiagnostics.Outcome.UNCONFIRMED,
+                result.stopped ? FailureDiagnostics.Reason.UNKNOWN : FailureDiagnostics.Reason.OCCUPANCY_UNKNOWN,
+                FailureDiagnostics.CastMode.DIRECT, FailureDiagnostics.CastMode.DIRECT);
         final boolean stopped = result.stopped;
         final String returnResult = result.result;
         handler.post(() -> {

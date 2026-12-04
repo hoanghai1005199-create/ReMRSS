@@ -38,6 +38,11 @@ import top.zainzh.rearscreen.platform.LegacyDisplayOccupancy;
 public class UriCommandService extends IntentService {
     private static final String TAG = "UriCommandService";
     static final String EXTRA_SCREENSHOT_TILE = "internalScreenshotTile";
+    static final String EXTRA_CAST_TILE = "internalCastTile";
+    private String castOperationId;
+    private FailureDiagnostics.Entry castEntry;
+    private FailureDiagnostics.CastMode selectedCastMode;
+    private FailureDiagnostics.Reason physicalMoveGateReason;
 
     private volatile boolean taskServiceReleased;
     private volatile ITaskService taskService;
@@ -97,9 +102,22 @@ public class UriCommandService extends IntentService {
         // command class; attribution below records bounded stages without echoing that input.
         Log.d(TAG, "uri_dispatch action=validated");
 
+        String commandHost = uri.getHost();
+        if ("switch".equals(commandHost) || "return".equals(commandHost)) {
+            castOperationId = CastFailureDiagnostics.newOperationId();
+            castEntry = intent.getBooleanExtra(EXTRA_CAST_TILE, false)
+                    ? FailureDiagnostics.Entry.TILE : FailureDiagnostics.Entry.URI;
+            selectedCastMode = RearCastMode.useVirtual(this)
+                    ? FailureDiagnostics.CastMode.VIRTUAL : FailureDiagnostics.CastMode.DIRECT;
+            recordCast(FailureDiagnostics.Stage.TRIGGERED, FailureDiagnostics.Outcome.UNCONFIRMED,
+                    FailureDiagnostics.Reason.UNKNOWN, null);
+        }
+
         // 确保TaskService已连接
         if (!ensureTaskServiceConnected()) {
             Log.e(TAG, "❌ TaskService未连接");
+            recordCast(FailureDiagnostics.Stage.CONNECTING, FailureDiagnostics.Outcome.FAILED,
+                    FailureDiagnostics.Reason.SERVICE_DISCONNECTED, null);
             if ("screenshot".equals(uri.getHost())) {
                 FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(
                         java.util.UUID.randomUUID().toString(), System.currentTimeMillis(),
@@ -122,7 +140,7 @@ public class UriCommandService extends IntentService {
         if (host == null)
             return;
 
-        if (VirtualCastUriFlow.handle(this, taskService, uri)) return;
+        if (VirtualCastUriFlow.handle(this, taskService, uri, castOperationId, castEntry)) return;
 
         switch (host) {
             case "switch":
@@ -161,6 +179,32 @@ public class UriCommandService extends IntentService {
         }
     }
 
+    private void recordCast(FailureDiagnostics.Stage stage, FailureDiagnostics.Outcome outcome,
+            FailureDiagnostics.Reason reason, FailureDiagnostics.CastMode actualMode) {
+        if (castOperationId == null || castEntry == null) return;
+        CastFailureDiagnostics.record(this, castOperationId, castEntry, stage, outcome, reason,
+                selectedCastMode, actualMode);
+    }
+
+    private void recordPhysicalRequest(PhysicalCastRequestFlow.Result result) {
+        if (castOperationId == null || castEntry == null) return;
+        CastFailureDiagnostics.recordPhysicalRequest(this, castOperationId, castEntry, selectedCastMode, result,
+                physicalMoveGateReason);
+    }
+
+    private void recordOccupancyGate(RearDisplayCastOccupancy.Result occupancy,
+            FailureDiagnostics.CastMode actualMode) {
+        if (castOperationId == null || castEntry == null) return;
+        CastFailureDiagnostics.recordOccupancyGate(this, castOperationId, castEntry, selectedCastMode,
+                actualMode, occupancy);
+    }
+
+    private void recordOccupancyUnavailable(FailureDiagnostics.CastMode actualMode) {
+        if (castOperationId == null || castEntry == null) return;
+        CastFailureDiagnostics.recordOccupancyUnavailable(this, castOperationId, castEntry,
+                selectedCastMode, actualMode);
+    }
+
     private void bindTaskService() {
         if (!taskServiceReleased) TaskServiceManager.acquire(this, taskServiceConnection);
     }
@@ -181,11 +225,13 @@ public class UriCommandService extends IntentService {
                 Log.i(TAG, "cast_gate mode=physical stage=entry disposition=" + occupancy.disposition
                         + " hidden_tasks=" + occupancy.hiddenTasks + " result=" + (occupancy.allowed() ? "allow" : "busy"));
                 if (!occupancy.allowed()) {
+                    recordOccupancyGate(occupancy, FailureDiagnostics.CastMode.DIRECT);
                     Log.w(TAG, "Rear display is occupied by an unmanaged task; cast remains blocked");
                     Log.d(TAG, "════════════════════════════════════════");
                     return;
                 }
             } catch (Exception e) {
+                recordOccupancyUnavailable(FailureDiagnostics.CastMode.DIRECT);
                 Log.w(TAG, "cast_gate mode=physical stage=entry result=query_error error=" + e.getClass().getSimpleName());
                 showToast("无法确认背屏占用状态，请稍后重试");
                 return;
@@ -217,6 +263,8 @@ public class UriCommandService extends IntentService {
 
             Log.d(TAG, "════════════════════════════════════════");
         } catch (Exception e) {
+            recordCast(FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.FAILED,
+                    FailureDiagnostics.Reason.UNKNOWN, FailureDiagnostics.CastMode.DIRECT);
             Log.e(TAG, "❌ 切换命令失败", e);
             e.printStackTrace();
             Log.d(TAG, "════════════════════════════════════════");
@@ -227,17 +275,29 @@ public class UriCommandService extends IntentService {
      * 切换当前应用到背屏 - 完全复用TileService的逻辑
      */
     private void switchCurrentAppToRear(Uri uri) {
+        physicalMoveGateReason = null;
         try {
-            RearDisplayCastOccupancy.Result occupancy = RearDisplayCastOccupancy.query(
-                    taskService, getPackageName(), RearDisplay.requireId());
+            RearDisplayCastOccupancy.Result occupancy;
+            try {
+                occupancy = RearDisplayCastOccupancy.query(taskService, getPackageName(), RearDisplay.requireId());
+            } catch (Exception unavailable) {
+                physicalMoveGateReason = FailureDiagnostics.Reason.OCCUPANCY_UNKNOWN;
+                recordOccupancyUnavailable(FailureDiagnostics.CastMode.DIRECT);
+                throw unavailable;
+            }
             Log.i(TAG, "cast_gate mode=physical stage=current disposition=" + occupancy.disposition
                     + " hidden_tasks=" + occupancy.hiddenTasks + " result=" + (occupancy.allowed() ? "allow" : "busy"));
-            if (!occupancy.allowed()) return;
+            if (!occupancy.allowed()) {
+                recordOccupancyGate(occupancy, FailureDiagnostics.CastMode.DIRECT);
+                return;
+            }
 
             CurrentMainTaskSelector.Result currentTarget = CurrentMainTaskSelector.await(
                     displayId -> taskService.getDisplayCastOccupancy(displayId), getPackageName(), 4000, 100);
             String currentApp = currentTarget.target == null ? null : currentTarget.target.legacyForegroundValue();
             if (currentApp == null || !currentApp.contains(":")) {
+                recordCast(FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.UNCONFIRMED,
+                        FailureDiagnostics.Reason.OCCUPANCY_UNKNOWN, FailureDiagnostics.CastMode.DIRECT);
                 Log.i(TAG, "cast_target mode=physical kind=main_foreground result=unresolved reason=" + currentTarget.reason);
                 showToast("无法确认当前主屏应用，请回到目标应用后重试");
                 return;
@@ -247,6 +307,7 @@ public class UriCommandService extends IntentService {
             int taskId = Integer.parseInt(parts[1]);
             PhysicalCastRequestFlow.Result result = PhysicalCastRequestFlow.prepareAndHandoff(
                     new PhysicalCastRequestFlow.Target(packageName, taskId), createPhysicalCastPort(uri, null));
+            recordPhysicalRequest(result);
             if (result.committed) {
                 Log.i(TAG, "cast_stage mode=physical target=main_foreground status=move_success");
                 wakeRearDisplayAfterCommit();
@@ -259,6 +320,11 @@ public class UriCommandService extends IntentService {
                 showToast(result.indeterminate ? "投放状态暂时无法确认，请先检查背屏，勿重复投放" : getString(R.string.toast_switch_failed));
             }
         } catch (Exception e) {
+            if (physicalMoveGateReason == FailureDiagnostics.Reason.OCCUPANCY_UNKNOWN)
+                recordOccupancyUnavailable(FailureDiagnostics.CastMode.DIRECT);
+            else
+                recordCast(FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.FAILED,
+                        FailureDiagnostics.Reason.UNKNOWN, FailureDiagnostics.CastMode.DIRECT);
             Log.e(TAG, "切换失败", e);
             showToast(getString(R.string.toast_switch_failed));
         }
@@ -300,6 +366,7 @@ public class UriCommandService extends IntentService {
 
             PhysicalCastRequestFlow.Result result = PhysicalCastRequestFlow.launchAndHandoff(
                     targetPackage, 3, createPhysicalCastPort(uri, launchCmd));
+            recordPhysicalRequest(result);
             if (!result.committed) {
                 Log.i(TAG, "cast_stage mode=physical target=" + (isSpecificActivity ? "explicit_activity" : "package_task")
                         + " status=" + result.failure + " result=" + (result.indeterminate ? "indeterminate" : "not_committed"));
@@ -332,12 +399,15 @@ public class UriCommandService extends IntentService {
                     ? getAppName(actualPackage) + " " + getString(R.string.toast_cast_to_rear)
                     : "已投放；后台守护未启动，仍可使用原返回入口结束投放");
         } catch (Exception e) {
+            recordCast(FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.FAILED,
+                    FailureDiagnostics.Reason.UNKNOWN, FailureDiagnostics.CastMode.DIRECT);
             Log.e(TAG, "切换指定应用失败", e);
             showToast("切换失败: " + e.getMessage());
         }
     }
 
     private PhysicalCastRequestFlow.Port createPhysicalCastPort(Uri uri, String launchCmd) {
+        physicalMoveGateReason = null;
         return new PhysicalCastRequestFlow.Port() {
             private CastDisplayConfigSnapshot config;
             @Override public void prepare() throws Exception {
@@ -353,14 +423,23 @@ public class UriCommandService extends IntentService {
                 return taskService.getCurrentForegroundApp();
             }
             @Override public PhysicalCastRequestFlow.MoveAttempt moveToRear(int id) throws Exception {
-                RearDisplayCastOccupancy.Result occupancy = RearDisplayCastOccupancy.query(
-                        taskService, getPackageName(), RearDisplay.requireId());
+                RearDisplayCastOccupancy.Result occupancy;
+                try {
+                    occupancy = RearDisplayCastOccupancy.query(taskService, getPackageName(), RearDisplay.requireId());
+                } catch (Exception unavailable) {
+                    physicalMoveGateReason = FailureDiagnostics.Reason.OCCUPANCY_UNKNOWN;
+                    throw unavailable;
+                }
                 if (!occupancy.allowed()) {
+                    physicalMoveGateReason = occupancy.foreground != null
+                            ? FailureDiagnostics.Reason.RESOURCE_BUSY : FailureDiagnostics.Reason.OCCUPANCY_UNKNOWN;
                     Log.i(TAG, "cast_gate mode=physical stage=commit result=busy disposition=" + occupancy.disposition);
                     return PhysicalCastRequestFlow.MoveAttempt.REJECTED_BEFORE_SEND;
                 }
-                if (!taskService.isTaskOnDisplay(id, 0))
+                if (!taskService.isTaskOnDisplay(id, 0)) {
+                    physicalMoveGateReason = FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE;
                     return PhysicalCastRequestFlow.MoveAttempt.REJECTED_BEFORE_SEND;
+                }
                 return taskService.moveTaskToDisplay(id, RearDisplay.requireId())
                         ? PhysicalCastRequestFlow.MoveAttempt.VERIFIED
                         : PhysicalCastRequestFlow.MoveAttempt.SENT_UNVERIFIED;
@@ -496,12 +575,20 @@ public class UriCommandService extends IntentService {
                     String appName = getAppName(targetPackage != null ? targetPackage : String.valueOf(targetTaskId));
 
                     // 步骤1: 拉回主屏
-                    taskService.moveTaskToDisplay(targetTaskId, 0);
+                    boolean moveAccepted = taskService.moveTaskToDisplay(targetTaskId, 0);
+                    recordCast(FailureDiagnostics.Stage.STOP,
+                            FailureDiagnostics.Outcome.UNCONFIRMED,
+                            moveAccepted ? FailureDiagnostics.Reason.UNKNOWN : FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE,
+                            FailureDiagnostics.CastMode.DIRECT);
                     Log.d(TAG, "✅ 已拉回主屏 (taskId=" + targetTaskId + ")");
 
                     // 步骤2: 恢复官方Launcher（关键！）
                     try {
-                        taskService.enableSubScreenLauncher();
+                        boolean launcherRestored = taskService.enableSubScreenLauncher();
+                        recordCast(FailureDiagnostics.Stage.RESTORE,
+                                launcherRestored ? FailureDiagnostics.Outcome.UNCONFIRMED : FailureDiagnostics.Outcome.FAILED,
+                                launcherRestored ? FailureDiagnostics.Reason.UNKNOWN : FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE,
+                                FailureDiagnostics.CastMode.DIRECT);
                         Log.d(TAG, "✓ Launcher已恢复");
                     } catch (Exception e) {
                         Log.w(TAG, "恢复Launcher失败: " + e.getMessage());
@@ -518,14 +605,20 @@ public class UriCommandService extends IntentService {
                     // Toast提示
                     showToast(appName + " " + getString(R.string.toast_return_to_main));
                 } else {
+                    recordCast(FailureDiagnostics.Stage.STOP, FailureDiagnostics.Outcome.REJECTED,
+                            FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE, FailureDiagnostics.CastMode.DIRECT);
                     Log.w(TAG, "⚠ 任务不在背屏");
                     showToast(getString(R.string.toast_not_on_rear));
                 }
             } else {
+                recordCast(FailureDiagnostics.Stage.STOP, FailureDiagnostics.Outcome.UNCONFIRMED,
+                        FailureDiagnostics.Reason.OCCUPANCY_UNKNOWN, FailureDiagnostics.CastMode.DIRECT);
                 Log.w(TAG, "⚠ 未找到要拉回的任务");
                 showToast(getString(R.string.toast_app_not_found));
             }
         } catch (Exception e) {
+            recordCast(FailureDiagnostics.Stage.STOP, FailureDiagnostics.Outcome.UNCONFIRMED,
+                    FailureDiagnostics.Reason.UNKNOWN, FailureDiagnostics.CastMode.DIRECT);
             Log.e(TAG, "拉回命令失败", e);
         }
     }

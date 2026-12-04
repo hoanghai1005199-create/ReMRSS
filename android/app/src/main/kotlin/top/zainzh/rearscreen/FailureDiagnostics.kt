@@ -15,8 +15,9 @@ internal object FailureDiagnostics {
     private val storeLock = Any()
 
     enum class Feature { CAST, DISPLAY, CHARGING, NOTIFICATION, WALLPAPER, SCREENSHOT, RECORDING, MOD, UPDATE, PRIVILEGE }
+    enum class CastMode { DIRECT, VIRTUAL, UNKNOWN }
     enum class Entry {
-        PAGE, TILE, URI, BACKGROUND, WALLPAPER_STUDIO, WALLPAPER_SHORTCUT, MOD_INSTALLER, MOD_MANAGER,
+        PAGE, TILE, URI, NOTIFICATION_ACTION, BACKGROUND, WALLPAPER_STUDIO, WALLPAPER_SHORTCUT, MOD_INSTALLER, MOD_MANAGER,
         UPDATE_SCREEN, UPDATE_AUTOMATIC, UPDATE_MANUAL, PRIVILEGE_MANAGER,
     }
     enum class Stage {
@@ -27,7 +28,7 @@ internal object FailureDiagnostics {
     }
     enum class Outcome { COMPLETED, SKIPPED, REJECTED, PARTIAL, FAILED, UNCONFIRMED }
     enum class Reason {
-        UNSUPPORTED_ARCHIVE, PERMISSION_DENIED, SERVICE_DISCONNECTED, CAPABILITY_UNAVAILABLE,
+        UNSUPPORTED_ARCHIVE, PERMISSION_DENIED, SERVICE_DISCONNECTED, CAPABILITY_UNAVAILABLE, OCCUPANCY_UNKNOWN,
         RESOURCE_BUSY, TIMEOUT, VALIDATION_FAILED, STORAGE_FAILED, PREVIEW_UNAVAILABLE,
         PREVIEW_READ_FAILED, PREVIEW_DECODE_FAILED, BACKUP_INCOMPLETE, RESTORE_CONFLICT,
         POLICY_DISABLED, CAPSULE_ROUTED, CHARGING_DISCONNECTED, DUPLICATE_TRIGGER, UNKNOWN,
@@ -59,6 +60,8 @@ internal object FailureDiagnostics {
         val appVersion: String = BuildConfig.VERSION_NAME,
         val selectedBackend: PrivilegeBackend? = null,
         val actualBackend: PrivilegeBackend? = null,
+        val selectedCastMode: CastMode? = null,
+        val actualCastMode: CastMode? = null,
     ) {
         fun toJson() = JSONObject()
             .put("operationId", operationId)
@@ -71,6 +74,8 @@ internal object FailureDiagnostics {
             .put("reason", reason.name.lowercase())
             .apply { selectedBackend?.let { put("selectedBackend", it.name.lowercase()) } }
             .apply { actualBackend?.let { put("actualBackend", it.name.lowercase()) } }
+            .apply { selectedCastMode?.let { put("selectedCastMode", it.name.lowercase()) } }
+            .apply { actualCastMode?.let { put("actualCastMode", it.name.lowercase()) } }
             .put("evidence", JSONArray().apply { evidence.sortedBy { it.name }.forEach { put(it.name.lowercase()) } })
     }
 
@@ -211,7 +216,11 @@ internal object FailureDiagnostics {
             } else {
                 val prior = keptRecords[priorIndex]
                 if (prior.feature != record.feature || prior.entry != record.entry || prior.appVersion != record.appVersion) return
-                keptRecords[priorIndex] = record.copy(evidence = prior.evidence + record.evidence)
+                keptRecords[priorIndex] = record.copy(evidence = prior.evidence + record.evidence,
+                    selectedBackend = record.selectedBackend ?: prior.selectedBackend,
+                    actualBackend = record.actualBackend ?: prior.actualBackend,
+                    selectedCastMode = record.selectedCastMode ?: prior.selectedCastMode,
+                    actualCastMode = record.actualCastMode ?: prior.actualCastMode)
             }
             write(file, Ledger(keptRecords, keptAggregates, existing.evicted + expired))
         } }
@@ -365,7 +374,11 @@ internal object FailureDiagnostics {
                     value.optString("selectedBackend").takeIf { it.isNotEmpty() && it != "null" }
                         ?.let { PrivilegeBackend.valueOf(it.uppercase()) },
                     value.optString("actualBackend").takeIf { it.isNotEmpty() && it != "null" }
-                        ?.let { PrivilegeBackend.valueOf(it.uppercase()) })
+                        ?.let { PrivilegeBackend.valueOf(it.uppercase()) },
+                    value.optString("selectedCastMode").takeIf { it.isNotEmpty() && it != "null" }
+                        ?.let { CastMode.valueOf(it.uppercase()) },
+                    value.optString("actualCastMode").takeIf { it.isNotEmpty() && it != "null" }
+                        ?.let { CastMode.valueOf(it.uppercase()) })
             }
         }
         val aggregates = mutableListOf<AggregateRecord>()
