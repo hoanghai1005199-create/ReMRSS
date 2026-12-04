@@ -448,7 +448,9 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                                             matches || !readBackAvailable ? FailureDiagnostics.Reason.UNKNOWN
                                                     : FailureDiagnostics.Reason.READ_BACK_MISMATCH,
                                             evidence));
-                                    result.success(matches);
+                                    // Preserve the setting action contract: this callback reports
+                                    // the setter acknowledgement. Read-back only classifies diagnostics.
+                                    result.success(true);
                                 }
                             } catch (Exception e) {
                                 FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
@@ -460,7 +462,8 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                                                 ? java.util.EnumSet.of(FailureDiagnostics.Evidence.CONFIGURATION_APPLIED)
                                                 : java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
                                 Log.e(TAG, "Failed to set rear DPI", e);
-                                result.error("ERROR", e.getMessage(), null);
+                                if (applyAcknowledged) result.success(true);
+                                else result.error("ERROR", e.getMessage(), null);
                             }
                         } else {
                             FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
@@ -592,7 +595,9 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                                             matches || !readBackAvailable ? FailureDiagnostics.Reason.UNKNOWN
                                                     : FailureDiagnostics.Reason.READ_BACK_MISMATCH,
                                             evidence));
-                                    result.success(matches);
+                                    // DisplayRotationController already performs its own guarded
+                                    // read-back/rollback; diagnostics must not override its reply.
+                                    result.success(true);
                                 }
                             } catch (Exception e) {
                                 FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
@@ -603,7 +608,8 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                                         applyAcknowledged
                                                 ? java.util.EnumSet.of(FailureDiagnostics.Evidence.CONFIGURATION_APPLIED)
                                                 : java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
-                                result.error("ERROR", e.getMessage(), null);
+                                if (applyAcknowledged) result.success(true);
+                                else result.error("ERROR", e.getMessage(), null);
                             }
                         } else {
                             FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,

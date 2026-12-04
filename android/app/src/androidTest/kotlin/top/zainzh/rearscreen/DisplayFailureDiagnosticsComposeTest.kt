@@ -56,7 +56,9 @@ class DisplayFailureDiagnosticsComposeTest {
             setField(activity, "taskService", fakeService)
             val before = displayRecords(activity).map { it.getString("operationId") }.toSet()
             assertEquals(true, runSettingAction("setRearDpi", mapOf("dpi" to 420)))
-            assertEquals(false, runSettingAction("setRearDpi", mapOf("dpi" to 430)))
+            // The setter accepts 430, but the fake intentionally keeps the actual value at 420.
+            // The callback remains the setter reply while the ledger records read-back mismatch.
+            assertEquals(true, runSettingAction("setRearDpi", mapOf("dpi" to 430)))
             assertEquals(false, runSettingAction("setRearDpi", mapOf("dpi" to 440)))
 
             val after = displayRecords(activity).filter { it.getString("operationId") !in before }
