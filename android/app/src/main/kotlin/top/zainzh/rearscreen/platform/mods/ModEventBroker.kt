@@ -5,6 +5,7 @@ import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import top.zainzh.rearscreen.platform.runtime.IsolatedModRuntimeClient
+import top.zainzh.rearscreen.FailureDiagnostics
 import top.zainzh.rearscreen.platform.clock.AndroidClockSnapshotSource
 import top.zainzh.rearscreen.platform.clock.ClockSnapshotSource
 import top.zainzh.rearscreen.platform.clock.ExecutorOneShotScheduler
@@ -226,6 +227,7 @@ class ModEventBroker(
         val mod: InstalledMod,
         val pkg: VerifiedModPackage,
         initialEpoch: Long,
+        val diagnosticOperationId: String = ModOperationDiagnostics.newOperationId(),
         val queued: AtomicInteger = AtomicInteger(0),
         val commands: ArrayDeque<ModBrokerCommand> = ArrayDeque(),
         val observers: LinkedHashMap<ModBrokerListener, Executor> = LinkedHashMap(),
@@ -309,11 +311,15 @@ class ModEventBroker(
             else if (slot.paused) notify(request.executor, listener, modId, "E_PACKAGE_UPDATING", "Mod 正在更新，暂时不能接收新操作")
             return
         }
+        var diagnosticOperationId: String? = null
         try {
             val installed = ModPackageStore.installed(appContext, modId, testStoreStorage) ?: error("Mod 未安装")
             require(installed.enabled) { "Mod 已停用" }
             val pkg = ModPackageStore.find(appContext, modId, testStoreStorage) ?: error("Mod 包签名或内容无效")
             val slot = Slot(installed, pkg, epochs.incrementAndGet())
+            diagnosticOperationId = slot.diagnosticOperationId
+            ModOperationDiagnostics.record(appContext, slot.diagnosticOperationId,
+                FailureDiagnostics.Stage.MOD_START, FailureDiagnostics.Outcome.UNCONFIRMED)
             slot.observers[listener] = request.executor
             if (request.visible) slot.visibleObservers.add(listener)
             slots[modId] = slot
@@ -321,9 +327,16 @@ class ModEventBroker(
             if (pkg.runtime == ModRuntimeKind.NONE) {
                 slot.model = ModPackageStore.model(appContext, modId, testStoreStorage) ?: error("Mod 本地模型缺失")
                 slot.ready = true
+                ModOperationDiagnostics.record(appContext, slot.diagnosticOperationId,
+                    FailureDiagnostics.Stage.MOD_START, FailureDiagnostics.Outcome.COMPLETED)
                 deliver(slot, request.executor) { listener.onReady(modId, slot.model!!) }
             } else bindRuntime(slot)
         } catch (e: Exception) {
+            diagnosticOperationId?.let { operationId ->
+                ModOperationDiagnostics.record(appContext, operationId,
+                    FailureDiagnostics.Stage.MOD_START, FailureDiagnostics.Outcome.FAILED,
+                    FailureDiagnostics.Reason.MOD_RUNTIME_FAILURE)
+            }
             notify(request.executor, listener, modId, "E_MOD_OPEN", e.message ?: "无法打开 Mod")
         }
     }
@@ -629,6 +642,8 @@ class ModEventBroker(
             } else {
                 if (slot.visibleObservers.isNotEmpty() && slot.scheduleSpecs.isNotEmpty()) openScheduleLease(slot)
                 slot.ready = true
+                ModOperationDiagnostics.record(appContext, slot.diagnosticOperationId,
+                    FailureDiagnostics.Stage.MOD_START, FailureDiagnostics.Outcome.COMPLETED)
                 if (slot.runtimeRecoveryInProgress) {
                     slot.runtimeRecoveryInProgress = false
                     slot.paused = slot.closeWhenIdle && slot.observers.isEmpty()
@@ -728,10 +743,13 @@ class ModEventBroker(
             slot.inFlight == "reduce:${command.eventId}" &&
             error.category() == IsolatedModRuntimeClient.EngineFaultCategory.SCRIPT
         ) {
+            ModOperationDiagnostics.record(appContext, ModOperationDiagnostics.newOperationId(),
+                FailureDiagnostics.Stage.MOD_RUNTIME, FailureDiagnostics.Outcome.FAILED,
+                ModOperationDiagnostics.runtimeFailure(error))
             recoverAfterConfigScriptError(slot, command, error)
             return
         }
-        failSlot(slot, error.code(), error.message())
+        failSlot(slot, error.code(), error.message(), ModOperationDiagnostics.runtimeFailure(error))
     }
 
     /** A script-call error may include native allocation/stack failure: reset the worker before retry. */
@@ -1309,8 +1327,18 @@ class ModEventBroker(
         }
     }
 
-    private fun failSlot(slot: Slot, code: String, message: String) {
+    private fun failSlot(
+        slot: Slot,
+        code: String,
+        message: String,
+        diagnosticReason: FailureDiagnostics.Reason? = null,
+    ) {
         if (slot.failed) return
+        val operationId = if (slot.ready) ModOperationDiagnostics.newOperationId() else slot.diagnosticOperationId
+        ModOperationDiagnostics.record(appContext, operationId,
+            if (slot.ready) FailureDiagnostics.Stage.MOD_RUNTIME else FailureDiagnostics.Stage.MOD_START,
+            FailureDiagnostics.Outcome.FAILED,
+            diagnosticReason ?: ModOperationDiagnostics.runtimeFailure(code))
         closeScheduleLease(slot)
         // The centralized Mod teardown also closes this Mod's notification owner.
         runCatching { top.zainzh.rearscreen.platform.RearCapabilityCore.get(appContext).closeModDataSessionsForMod(slot.mod.id) }
@@ -1367,6 +1395,8 @@ class ModEventBroker(
         if (!slot.closeWhenIdle || slot.teardownStarted || slot.commands.isNotEmpty() || slot.inFlight != null) return
         val runtime = slot.runtime
         if (runtime == null) {
+            ModOperationDiagnostics.record(appContext, ModOperationDiagnostics.newOperationId(),
+                FailureDiagnostics.Stage.MOD_EXIT, FailureDiagnostics.Outcome.COMPLETED)
             closeScheduleLease(slot)
             slots.remove(slot.mod.id, slot)
             slot.failed = true
@@ -1380,10 +1410,15 @@ class ModEventBroker(
                 if (slots[slot.mod.id] !== slot || slot.failed) return@whenComplete
                 if (failure != null) {
                     slot.teardownStarted = false
+                    ModOperationDiagnostics.record(appContext, ModOperationDiagnostics.newOperationId(),
+                        FailureDiagnostics.Stage.MOD_EXIT, FailureDiagnostics.Outcome.UNCONFIRMED,
+                        FailureDiagnostics.Reason.MOD_RUNTIME_DISCONNECTED)
                     notifyObservers(slot) { it.onError(slot.mod.id, "E_RUNTIME_CLOSE", "隔离 runtime 尚未确认关闭；会话仍在收尾") }
                     return@whenComplete
                 }
                 slot.runtime = null
+                ModOperationDiagnostics.record(appContext, ModOperationDiagnostics.newOperationId(),
+                    FailureDiagnostics.Stage.MOD_EXIT, FailureDiagnostics.Outcome.COMPLETED)
                 closeScheduleLease(slot)
                 slots.remove(slot.mod.id, slot)
                 slot.failed = true
