@@ -36,7 +36,7 @@
     <string name="tutorial_background_title">后台运行与更新</string>
     <string name="tutorial_background_steps">长期使用通知、充电动画或常亮时，在「更多 → 权限检测」检查后台限制。Android 电池优化豁免不等于小米应用省电的「无限制」；自启动也要在系统中确认。\n重启后先恢复所选权限来源：Shizuku 需要重新启动服务，Root 需要原授权仍可用。开启自启动不能代替连接控制服务。\n要手动更新，到「更多 → 检查更新」。下载后按系统提示安装，只有需要时才授予安装来源权限。\n如果想在最近任务看到 映桥，到「更多 → 应用偏好」关闭「在最近任务中隐藏」。</string>
     <string name="tutorial_troubleshooting_title">功能没生效时怎么查</string>
-    <string name="tutorial_troubleshooting_steps">提示服务未连接：先看「背屏」首页当前选的是 Shizuku 还是 Root，确认服务运行并授权，再重试刚才的操作。\n通知未出现：确认来源 App 发了新通知、已被选中，并检查通知使用权、勿扰和倒扣条件。充电动画未出现：检查充电显示、控制服务和后台限制。\n仍有问题，在「更多 → 诊断信息」查看连接状态；可通过「更多 → 关于 → 提交反馈」提供机型、系统版本、复现步骤和实际现象。</string>
+    <string name="tutorial_troubleshooting_steps">提示服务未连接：先看「背屏」首页当前选的是 Shizuku 还是 Root，确认服务运行并授权，再重试刚才的操作。\n通知未出现：确认来源 App 发了新通知、已被选中，并检查通知使用权、勿扰和倒扣条件。充电动画未出现：检查充电显示、控制服务和后台限制。\n仍有问题，到「更多 → 运行状态 → 诊断信息」或首页「连接详情」查看。可直接复制或分享已留存报告，无需重现问题。报告标出实际覆盖时段（最长 72 小时）；没有记录不代表没发生，「未确认」也不代表成功。仍需反馈时，通过「更多 → 关于 → 提交反馈」提供机型、系统版本、复现步骤和实际现象。</string>
     <string name="tutorial_open_permissions">打开权限检测</string>
     <string name="tutorial_source_title">教程来源</string>
     <string name="tutorial_source_help">参考《Mrss 使用教程》并按当前 映桥 界面重新整理。原图文由汐木泽、物博编写，软件原作者为 AntiOblivionis。原文包含旧版界面，在线查看原文需要联网。</string>

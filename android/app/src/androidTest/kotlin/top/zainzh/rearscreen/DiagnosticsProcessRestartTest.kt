@@ -2,6 +2,9 @@ package top.zainzh.rearscreen
 
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
+import android.os.Process
+import android.util.Base64
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -58,15 +61,20 @@ class DiagnosticsProcessRestartTest {
         }
         instrumentation.runOnMainSync { receiver.onReceive(context, Intent(Intent.ACTION_POWER_CONNECTED)) }
         val chargingRecord = waitForPolicySkip(appContext, previous)
-        val testState = instrumentation.context.getSharedPreferences("diagnostics-restart-fixture", Context.MODE_PRIVATE)
-        testState.edit().putString("wallpaperOperationId", wallpaperOperationId)
-            .putString("chargingOperationId", chargingRecord.getString("operationId")).commit()
+        val testState = appContext.getSharedPreferences("diagnostics-restart-fixture", Context.MODE_PRIVATE)
+        assertTrue("The app-owned test fixture state must persist before the process is stopped",
+            testState.edit().putString("wallpaperOperationId", wallpaperOperationId)
+                .putString("chargingOperationId", chargingRecord.getString("operationId"))
+                .putInt("writerProcessId", Process.myPid()).commit())
         assertNotEquals("The wallpaper and charging records are independent operations",
             wallpaperOperationId, chargingRecord.getString("operationId"))
     }
 
     @Test fun shareAndCopyEvidence() {
-        val state = instrumentation.context.getSharedPreferences("diagnostics-restart-fixture", Context.MODE_PRIVATE)
+        val state = compose.activity.applicationContext.getSharedPreferences("diagnostics-restart-fixture", Context.MODE_PRIVATE)
+        val writerProcessId = state.getInt("writerProcessId", -1)
+        assertTrue("The second stage must run after the app process was stopped and restarted",
+            writerProcessId > 0 && writerProcessId != Process.myPid())
         val wallpaperId = requireNotNull(state.getString("wallpaperOperationId", null))
         val chargingId = requireNotNull(state.getString("chargingOperationId", null))
         val ui = DiagnosticsReportUi(compose, compose.activity)
@@ -93,6 +101,10 @@ class DiagnosticsProcessRestartTest {
             File(compose.activity.cacheDir, "restart-fixture-invalid-wallpaper.zip").absolutePath, "PRIVATE_TEST")) {
             assertFalse("The exported report excludes test paths, module content, and private payloads", exported.contains(forbidden))
         }
+        instrumentation.addResults(Bundle().apply {
+            putString("diagnostics-process-restart-report-base64",
+                Base64.encodeToString(shared.toString().toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+        })
     }
 
     @After fun cleanup() {
