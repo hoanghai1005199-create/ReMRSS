@@ -48,7 +48,8 @@ public class ChargingService extends Service {
     private volatile ITaskService taskService;
     private volatile boolean destroyed;
     private boolean powerConnected;
-    private FailureDiagnostics.Reason powerConnectionHandledReason;
+    private boolean capsuleConnectionHandled;
+    private boolean chargingDisabledForCurrentConnection;
     private volatile long castChargingToken;
     private volatile ChargingRequest activeRequest;
     private PowerManager.WakeLock wakeLock;
@@ -113,7 +114,8 @@ public class ChargingService extends Service {
         if (request == null || request.id != id || request.terminalRecorded || !service.isCurrent(request)) return;
         request.rendered = true;
         service.recordCharging(request.operationId, FailureDiagnostics.Stage.RENDER,
-                FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN);
+                FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN,
+                Collections.singleton(FailureDiagnostics.Evidence.CONTENT_DRAW_TRAVERSAL_OBSERVED));
     }
 
     static void cancelForNotification() {
@@ -134,13 +136,16 @@ public class ChargingService extends Service {
     private final BroadcastReceiver settingsReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (!prefs.getBoolean("charging_animation_enabled", true)) {
-                powerConnectionHandledReason = FailureDiagnostics.Reason.POLICY_DISABLED;
+                if (powerConnected) chargingDisabledForCurrentConnection = true;
                 clearCastChargingCapsule();
                 cancelRequest(FailureDiagnostics.Outcome.SKIPPED, FailureDiagnostics.Reason.POLICY_DISABLED);
                 finishChargingAnimation(activeRequest != null ? activeRequest.id : 0);
-            } else if (activeRequest != null && isCurrent(activeRequest)) {
-                // 常亮开关只决定页面是否自动结束，播放期间都需要短时维持背屏。
-                startWakeupLoop();
+            } else {
+                chargingDisabledForCurrentConnection = false;
+                if (activeRequest != null && isCurrent(activeRequest)) {
+                    // 常亮开关只决定页面是否自动结束，播放期间都需要短时维持背屏。
+                    startWakeupLoop();
+                }
             }
         }
     };
@@ -162,17 +167,19 @@ public class ChargingService extends Service {
         @Override public void onReceive(Context context, Intent intent) {
             if (Intent.ACTION_POWER_CONNECTED.equals(intent.getAction())) {
                 // 忽略同一次连接的重复广播，真正拔线后立即允许重新插入。
-                if (powerConnected && (powerConnectionHandledReason != null
+                if (powerConnected && (capsuleConnectionHandled
                         || (activeRequest != null && isCurrent(activeRequest)))) {
-                    aggregateCharging(powerConnectionHandledReason != null
-                            ? powerConnectionHandledReason : FailureDiagnostics.Reason.DUPLICATE_TRIGGER);
+                    aggregateCharging(capsuleConnectionHandled
+                            ? FailureDiagnostics.Reason.CAPSULE_ROUTED : FailureDiagnostics.Reason.DUPLICATE_TRIGGER);
                     return;
                 }
+                if (!powerConnected) chargingDisabledForCurrentConnection = false;
                 powerConnected = true;
                 requestChargingAnimation();
             } else if (Intent.ACTION_POWER_DISCONNECTED.equals(intent.getAction())) {
                 powerConnected = false;
-                powerConnectionHandledReason = null;
+                capsuleConnectionHandled = false;
+                chargingDisabledForCurrentConnection = false;
                 clearCastChargingCapsule();
                 cancelRequest(FailureDiagnostics.Outcome.SKIPPED, FailureDiagnostics.Reason.CHARGING_DISCONNECTED);
                 RearAnimationManager.clearChargingAlwaysOnFlag();
@@ -218,7 +225,11 @@ public class ChargingService extends Service {
         if (destroyed) return;
         String operationId = UUID.randomUUID().toString();
         if (!prefs.getBoolean("charging_animation_enabled", true)) {
-            powerConnectionHandledReason = FailureDiagnostics.Reason.POLICY_DISABLED;
+            if (powerConnected && chargingDisabledForCurrentConnection) {
+                aggregateCharging(FailureDiagnostics.Reason.POLICY_DISABLED);
+                return;
+            }
+            if (powerConnected) chargingDisabledForCurrentConnection = true;
             recordCharging(operationId, FailureDiagnostics.Stage.TRIGGERED, FailureDiagnostics.Outcome.SKIPPED,
                     FailureDiagnostics.Reason.POLICY_DISABLED);
             return;
@@ -252,7 +263,7 @@ public class ChargingService extends Service {
                 prefs.getBoolean("notification_dark_mode", false));
         if (chargingToken == 0) return false;
         castChargingToken = chargingToken;
-        powerConnectionHandledReason = FailureDiagnostics.Reason.CAPSULE_ROUTED;
+        capsuleConnectionHandled = true;
         ChargingRequest previous = activeRequest;
         recordCharging(operationId, FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.SKIPPED,
                 FailureDiagnostics.Reason.CAPSULE_ROUTED);
@@ -306,7 +317,7 @@ public class ChargingService extends Service {
             return;
         }
         recordCharging(request.operationId, FailureDiagnostics.Stage.SERVICE_READY,
-                FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN);
+                FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN);
         request.executing = true;
         worker.execute(() -> RearAnimationManager.runDisplayAction(() -> launchOnRearScreen(service, request)));
     }
@@ -374,9 +385,15 @@ public class ChargingService extends Service {
 
     private void recordCharging(String operationId, FailureDiagnostics.Stage stage,
             FailureDiagnostics.Outcome outcome, FailureDiagnostics.Reason reason) {
+        recordCharging(operationId, stage, outcome, reason, Collections.emptySet());
+    }
+
+    private void recordCharging(String operationId, FailureDiagnostics.Stage stage,
+            FailureDiagnostics.Outcome outcome, FailureDiagnostics.Reason reason,
+            java.util.Set<FailureDiagnostics.Evidence> evidence) {
         FailureDiagnostics.Record record = new FailureDiagnostics.Record(operationId, System.currentTimeMillis(),
                 FailureDiagnostics.Feature.CHARGING, FailureDiagnostics.Entry.BACKGROUND,
-                stage, outcome, reason, Collections.<FailureDiagnostics.Evidence>emptySet(), BuildConfig.VERSION_NAME);
+                stage, outcome, reason, evidence, BuildConfig.VERSION_NAME);
         try {
             worker.execute(() -> FailureDiagnostics.INSTANCE.record(this, record));
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
@@ -388,7 +405,10 @@ public class ChargingService extends Service {
             FailureDiagnostics.Reason reason) {
         if (request.terminalRecorded) return;
         request.terminalRecorded = true;
-        recordCharging(request.operationId, FailureDiagnostics.Stage.STOP, outcome, reason);
+        java.util.Set<FailureDiagnostics.Evidence> evidence = request.rendered
+                ? Collections.singleton(FailureDiagnostics.Evidence.CONTENT_DRAW_TRAVERSAL_OBSERVED)
+                : Collections.emptySet();
+        recordCharging(request.operationId, FailureDiagnostics.Stage.STOP, outcome, reason, evidence);
     }
 
     private void aggregateCharging(FailureDiagnostics.Reason reason) {
