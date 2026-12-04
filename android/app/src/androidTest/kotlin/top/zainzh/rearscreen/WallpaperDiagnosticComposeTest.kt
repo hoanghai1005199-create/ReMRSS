@@ -61,8 +61,7 @@ class WallpaperDiagnosticComposeTest {
         val conflictRoot = File(root, "conflict-journal")
         val setupConnection = AiRearWallpaperConnection(service) { true }
         AiRearWallpaperJournal(conflictRoot, setupConnection).apply(conflictSlot, renderer)
-        val installed = ByteArrayOutputStream().also { files.copy(conflictSlot, false, it) }.toByteArray()
-        files.replace(conflictSlot, ByteArrayInputStream(installed), ByteArrayInputStream(edit))
+        File(File(themeManagerRoot, conflictSlot), "rearscreen").writeBytes(edit)
 
         val conflictOperation = UUID.randomUUID().toString()
         val restoreConnection = AiRearWallpaperConnection(service) { true }
