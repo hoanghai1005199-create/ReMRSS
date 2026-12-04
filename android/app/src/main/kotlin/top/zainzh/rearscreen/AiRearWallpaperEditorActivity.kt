@@ -647,6 +647,7 @@ internal class AiRearWallpaperEditor(
             val (result, keepStandby) = withContext(Dispatchers.IO) {
                 synchronized(AiRearWallpaperInstallations.writeLock) {
                     val connection = AiRearWallpaperConnection(remote)
+                    var readBackConfirmed = false
                     val result = runCatching {
                         connection.withMutation(activity) {
                             val journal = installations.journal(placement, connection)
@@ -654,6 +655,7 @@ internal class AiRearWallpaperEditor(
                                 check(installations.isActive(placement))
                                 if (owner == null) check(prefs.edit().remove(placement.bindingKey).commit())
                                 val restored = journal.restore() == AiRearWallpaperJournal.State.ORIGINAL
+                                readBackConfirmed = restored
                                 if (restored && owner != null)
                                     prefs.edit().remove(placement.bindingKey).remove(placement.titleKey).apply()
                                 restored
@@ -695,72 +697,21 @@ internal class AiRearWallpaperEditor(
                                 }
                                 if (legacyTicket == null) journal.apply(placement.id, renderer)
                                 else journal.adopt(placement.id, legacyTicket, renderer)
+                                readBackConfirmed = true
                                 check(prefs.edit().putString(placement.bindingKey,
                                     AiRearWallpaperBinding(placement.id, binding, configuration, artwork?.buttons ?: 6).encode()).commit())
                                 true
                             }
                         }
                     }
-                    val timestamp = System.currentTimeMillis()
-                    val success = result.getOrNull() == true
-                    val evidence = buildSet {
-                        if (connection.backupConfirmed || (restore && success))
-                            add(FailureDiagnostics.Evidence.BACKUP_CONFIRMED)
-                        if (connection.writeConfirmed) add(FailureDiagnostics.Evidence.WRITE_CONFIRMED)
-                        if (success) add(FailureDiagnostics.Evidence.READ_BACK_CONFIRMED)
-                        if (!restore && !connection.writeRequested && result.isFailure)
-                            add(FailureDiagnostics.Evidence.SOURCE_NOT_WRITTEN)
-                    }
-                    if (success) {
-                        FailureDiagnostics.record(applicationContext, FailureDiagnostics.Record(operationId, timestamp,
-                            FailureDiagnostics.Feature.WALLPAPER, FailureDiagnostics.Entry.WALLPAPER_STUDIO,
-                            if (restore) FailureDiagnostics.Stage.RESTORE else FailureDiagnostics.Stage.READ_BACK,
-                            FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN, evidence))
-                    } else if (result.isFailure || connection.restoreConflict) {
-                        val failure = result.exceptionOrNull()
-                        val reason = when {
-                            connection.restoreConflict -> FailureDiagnostics.Reason.RESTORE_CONFLICT
-                            failure?.message == "WALLPAPER_CHANGED" -> FailureDiagnostics.Reason.VALIDATION_FAILED
-                            failure is SecurityException -> FailureDiagnostics.Reason.PERMISSION_DENIED
-                            FailureDiagnostics.unsupportedWallpaperFormat(failure ?: Exception()) != null -> FailureDiagnostics.Reason.UNSUPPORTED_ARCHIVE
-                            failure?.message == "CONTROL_SERVICE_DISCONNECTED" -> FailureDiagnostics.Reason.SERVICE_DISCONNECTED
-                            failure?.message == "WALLPAPER_BACKUP_INCOMPLETE" -> FailureDiagnostics.Reason.BACKUP_INCOMPLETE
-                            failure?.message == "WALLPAPER_ADOPTION_CHANGED" -> FailureDiagnostics.Reason.VALIDATION_FAILED
-                            failure?.message == "WALLPAPER_ADOPTION_NOT_WRITTEN" -> FailureDiagnostics.Reason.STORAGE_FAILED
-                            failure?.message == "WALLPAPER_BACKUP_UNAVAILABLE" -> FailureDiagnostics.Reason.STORAGE_FAILED
-                            failure?.message == "WALLPAPER_ACCESS_UNSUPPORTED" -> FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE
-                            failure?.message == "RESTORE_WALLPAPER_FIRST" ||
-                                failure?.message == "WALLPAPER_USED_BY_OTHER_THEME" ||
-                                failure?.message == "WALLPAPER_LEGACY_OWNER_INSTALLED" -> FailureDiagnostics.Reason.RESOURCE_BUSY
-                            else -> FailureDiagnostics.Reason.UNKNOWN
-                        }
-                        val ambiguousWrite = connection.writeRequested && !connection.writeConfirmed &&
-                            !connection.writeRejected && !connection.restoreConflict
-                        val unsupportedFormat = FailureDiagnostics.unsupportedWallpaperFormat(failure ?: Exception()) != null
-                        val stage = when {
-                            unsupportedFormat -> FailureDiagnostics.Stage.CANDIDATE_FORMAT_VALIDATION
-                            connection.writeRejected && restore -> FailureDiagnostics.Stage.RESTORE
-                            connection.writeRejected -> FailureDiagnostics.Stage.WRITE
-                            connection.restoreConflict -> FailureDiagnostics.Stage.RESTORE
-                            ambiguousWrite && !connection.writeConfirmed -> if (restore) FailureDiagnostics.Stage.RESTORE else FailureDiagnostics.Stage.WRITE
-                            connection.writeConfirmed -> FailureDiagnostics.Stage.READ_BACK
-                            restore -> FailureDiagnostics.Stage.RESTORE
-                            else -> FailureDiagnostics.Stage.BACKUP
-                        }
-                        val outcome = when {
-                            unsupportedFormat || connection.writeRejected || connection.restoreConflict ||
-                                failure?.message == "RESTORE_WALLPAPER_FIRST" ||
-                                failure?.message == "WALLPAPER_USED_BY_OTHER_THEME" ||
-                                failure?.message == "WALLPAPER_LEGACY_OWNER_INSTALLED" -> FailureDiagnostics.Outcome.REJECTED
-                            ambiguousWrite || connection.writeConfirmed -> FailureDiagnostics.Outcome.UNCONFIRMED
-                            else -> FailureDiagnostics.Outcome.FAILED
-                        }
-                        val finalEvidence = if (connection.writeRejected)
-                            evidence + FailureDiagnostics.Evidence.SOURCE_NOT_WRITTEN else evidence
-                        FailureDiagnostics.record(applicationContext, FailureDiagnostics.Record(operationId, timestamp,
-                            FailureDiagnostics.Feature.WALLPAPER, FailureDiagnostics.Entry.WALLPAPER_STUDIO,
-                            stage, outcome, reason, finalEvidence))
-                    }
+                    val failure = result.exceptionOrNull()
+                    val unsupportedArchive = failure?.let {
+                        FailureDiagnostics.unsupportedWallpaperFormat(it) != null
+                    } ?: false
+                    FailureDiagnostics.recordWallpaperTransaction(applicationContext, operationId,
+                        FailureDiagnostics.Entry.WALLPAPER_STUDIO, restore, connection,
+                        succeeded = result.getOrNull() == true, readBackConfirmed = readBackConfirmed,
+                        unsupportedArchive = unsupportedArchive)
                     result to runCatching {
                         installations.hasLiveBinding { ModPackageStore.usableWallpaperTheme(activity, it) != null }
                     }.getOrDefault(true)

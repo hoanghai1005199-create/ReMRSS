@@ -93,6 +93,68 @@ internal object FailureDiagnostics {
             .filterIsInstance<AiRearWallpaperArchive.UnsupportedFormat>()
             .firstOrNull()
 
+    /** Records only the journal's typed result and explicit store replies, never exception text. */
+    fun recordWallpaperTransaction(
+        context: Context,
+        operationId: String,
+        entry: Entry,
+        restoring: Boolean,
+        connection: AiRearWallpaperConnection,
+        succeeded: Boolean,
+        readBackConfirmed: Boolean,
+        unsupportedArchive: Boolean = false,
+    ) {
+        val stage: Stage
+        val outcome: Outcome
+        val reason: Reason
+        when {
+            unsupportedArchive -> {
+                stage = Stage.CANDIDATE_FORMAT_VALIDATION
+                outcome = Outcome.REJECTED
+                reason = Reason.UNSUPPORTED_ARCHIVE
+            }
+            connection.restoreConflict -> {
+                stage = Stage.RESTORE
+                outcome = Outcome.REJECTED
+                reason = Reason.RESTORE_CONFLICT
+            }
+            connection.adoptionRejected -> {
+                stage = Stage.WRITE
+                outcome = Outcome.REJECTED
+                reason = connection.adoptionRejectionReason
+            }
+            succeeded && readBackConfirmed -> {
+                stage = if (restoring) Stage.RESTORE else Stage.READ_BACK
+                outcome = Outcome.COMPLETED
+                reason = Reason.UNKNOWN
+            }
+            readBackConfirmed -> {
+                stage = if (restoring) Stage.RESTORE else Stage.READ_BACK
+                outcome = Outcome.PARTIAL
+                reason = Reason.UNKNOWN
+            }
+            connection.writeRequested -> {
+                stage = if (restoring) Stage.RESTORE else if (connection.writeConfirmed) Stage.READ_BACK else Stage.WRITE
+                outcome = Outcome.UNCONFIRMED
+                reason = Reason.UNKNOWN
+            }
+            else -> {
+                stage = if (restoring) Stage.RESTORE else Stage.BACKUP
+                outcome = Outcome.FAILED
+                reason = Reason.UNKNOWN
+            }
+        }
+        val evidence = buildSet {
+            if (connection.backupConfirmed || (restoring && readBackConfirmed)) add(Evidence.BACKUP_CONFIRMED)
+            if (connection.writeConfirmed) add(Evidence.WRITE_CONFIRMED)
+            if (readBackConfirmed) add(Evidence.READ_BACK_CONFIRMED)
+            if (unsupportedArchive || connection.adoptionRejected || (!restoring && !connection.writeRequested))
+                add(Evidence.SOURCE_NOT_WRITTEN)
+        }
+        record(context, Record(operationId, System.currentTimeMillis(), Feature.WALLPAPER,
+            entry, stage, outcome, reason, evidence))
+    }
+
     /** A repeated stage for one operation replaces the prior state and accumulates confirmed evidence. */
     fun record(context: Context, record: Record) {
         if (!validOperationId(record.operationId) || !validVersion(record.appVersion)) return

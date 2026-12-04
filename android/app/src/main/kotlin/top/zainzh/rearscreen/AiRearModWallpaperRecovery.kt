@@ -26,9 +26,8 @@ internal object AiRearModWallpaperRecovery {
         val placements = try {
             withContext(Dispatchers.IO) { installations.forMod(modId) }
         } catch (failure: Exception) {
-            recordRestore(FailureDiagnostics.Outcome.FAILED,
-                if (failure.message == "WALLPAPER_BACKUP_INCOMPLETE") FailureDiagnostics.Reason.BACKUP_INCOMPLETE
-                else FailureDiagnostics.Reason.UNKNOWN, FailureDiagnostics.Stage.BACKUP)
+            recordRestore(FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.UNKNOWN,
+                FailureDiagnostics.Stage.BACKUP)
             throw failure
         }
         if (placements.isEmpty()) return 0
@@ -70,40 +69,25 @@ internal object AiRearModWallpaperRecovery {
                                 // Journal was detached only after reading back the original payload.
                                 prefs.edit().remove(it.bindingKey).remove(it.titleKey).apply()
                                 restoredCount++
-                                FailureDiagnostics.record(context, FailureDiagnostics.Record(operationId,
-                                    System.currentTimeMillis(), FailureDiagnostics.Feature.WALLPAPER,
-                                    FailureDiagnostics.Entry.MOD_INSTALLER, FailureDiagnostics.Stage.RESTORE,
-                                    FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN,
-                                    setOf(FailureDiagnostics.Evidence.BACKUP_CONFIRMED,
-                                        FailureDiagnostics.Evidence.WRITE_CONFIRMED,
-                                        FailureDiagnostics.Evidence.READ_BACK_CONFIRMED)))
+                                FailureDiagnostics.recordWallpaperTransaction(context, operationId,
+                                    FailureDiagnostics.Entry.MOD_INSTALLER, restoring = true, connection = connection,
+                                    succeeded = true, readBackConfirmed = true)
                             }
                         }
                     } catch (failure: Exception) {
-                        val reason = when {
-                            connection.restoreConflict || failure.message == "WALLPAPER_RESTORE_CONFLICT" -> FailureDiagnostics.Reason.RESTORE_CONFLICT
-                            failure is SecurityException -> FailureDiagnostics.Reason.PERMISSION_DENIED
-                            failure.message == "CONTROL_SERVICE_DISCONNECTED" -> FailureDiagnostics.Reason.SERVICE_DISCONNECTED
-                            failure.message == "WALLPAPER_BACKUP_INCOMPLETE" -> FailureDiagnostics.Reason.BACKUP_INCOMPLETE
-                            else -> FailureDiagnostics.Reason.UNKNOWN
+                        if (restoredCount > 0) {
+                            FailureDiagnostics.record(context, FailureDiagnostics.Record(operationId,
+                                System.currentTimeMillis(), FailureDiagnostics.Feature.WALLPAPER,
+                                FailureDiagnostics.Entry.MOD_INSTALLER, FailureDiagnostics.Stage.RESTORE,
+                                FailureDiagnostics.Outcome.PARTIAL, FailureDiagnostics.Reason.UNKNOWN,
+                                setOf(FailureDiagnostics.Evidence.BACKUP_CONFIRMED,
+                                    FailureDiagnostics.Evidence.WRITE_CONFIRMED,
+                                    FailureDiagnostics.Evidence.READ_BACK_CONFIRMED)))
+                        } else {
+                            FailureDiagnostics.recordWallpaperTransaction(context, operationId,
+                                FailureDiagnostics.Entry.MOD_INSTALLER, restoring = true, connection = connection,
+                                succeeded = false, readBackConfirmed = false)
                         }
-                        val outcome = when {
-                            connection.restoreConflict || failure.message == "WALLPAPER_RESTORE_CONFLICT" ||
-                                connection.writeRejected -> FailureDiagnostics.Outcome.REJECTED
-                            restoredCount > 0 -> FailureDiagnostics.Outcome.PARTIAL
-                            connection.writeRequested -> FailureDiagnostics.Outcome.UNCONFIRMED
-                            else -> FailureDiagnostics.Outcome.FAILED
-                        }
-                        FailureDiagnostics.record(context, FailureDiagnostics.Record(operationId,
-                            System.currentTimeMillis(), FailureDiagnostics.Feature.WALLPAPER,
-                            FailureDiagnostics.Entry.MOD_INSTALLER, FailureDiagnostics.Stage.RESTORE,
-                            outcome, reason, buildSet {
-                                if (connection.writeConfirmed || restoredCount > 0) add(FailureDiagnostics.Evidence.WRITE_CONFIRMED)
-                                if (restoredCount > 0) {
-                                    add(FailureDiagnostics.Evidence.BACKUP_CONFIRMED)
-                                    add(FailureDiagnostics.Evidence.READ_BACK_CONFIRMED)
-                                }
-                            }))
                         throw failure
                     }
                     restored to runCatching {
