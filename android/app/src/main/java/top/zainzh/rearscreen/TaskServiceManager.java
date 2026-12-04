@@ -13,6 +13,7 @@ import android.util.Log;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -46,6 +47,7 @@ public final class TaskServiceManager {
     private boolean binding;
     private long generation;
     private long bindStartedAt;
+    private String connectionOperationId;
 
     public static void acquire(Context context, ServiceConnection consumer) {
         INSTANCE.onMain(() -> INSTANCE.add(context, consumer));
@@ -123,6 +125,12 @@ public final class TaskServiceManager {
         IBinder connected = INSTANCE.binder;
         return candidateBinder != null && candidateBinder == connected
                 && candidateBinder.isBinderAlive() && INSTANCE.state == PrivilegeBackend.State.READY;
+    }
+
+    /** The transport observed by the current binding, not the persisted backend preference. */
+    static FailureDiagnostics.PrivilegeBackend connectedBackend(ITaskService candidate) {
+        if (!isConnectedServiceCurrent(candidate)) return null;
+        return INSTANCE.transportKind();
     }
 
     static PrivilegeBackend.State state(Context context) {
@@ -253,11 +261,17 @@ public final class TaskServiceManager {
         if (mode == PrivilegeMode.ROOT && !allowRequest && (state == PrivilegeBackend.State.DENIED
                 || state == PrivilegeBackend.State.ERROR || state == PrivilegeBackend.State.UNAVAILABLE)) return;
         long preparation = ++generation;
+        connectionOperationId = UUID.randomUUID().toString();
         binding = true;
         state = mode == PrivilegeMode.ROOT && allowRequest ? PrivilegeBackend.State.AUTHORIZING : PrivilegeBackend.State.BINDING;
+        recordConnection(FailureDiagnostics.Stage.CONNECTING, FailureDiagnostics.Outcome.UNCONFIRMED,
+                FailureDiagnostics.Reason.UNKNOWN, null);
         if (mode == PrivilegeMode.ROOT && allowRequest) handler.postDelayed(() -> {
             if (preparation == generation && state == PrivilegeBackend.State.AUTHORIZING) {
                 detach(); state = PrivilegeBackend.State.ERROR; lastConnectionEvent = "authorization_timeout";
+                recordConnection(FailureDiagnostics.Stage.AUTHORIZING, FailureDiagnostics.Outcome.FAILED,
+                        FailureDiagnostics.Reason.TIMEOUT, null);
+                connectionOperationId = null;
             }
         }, 60000);
         backend.prepare(allowRequest, available -> onMain(() -> prepared(preparation, available)));
@@ -270,6 +284,19 @@ public final class TaskServiceManager {
             if (available != PrivilegeBackend.State.READY) {
                 binding = false; state = available;
                 lastConnectionEvent = available.name().toLowerCase(java.util.Locale.ROOT);
+                FailureDiagnostics.Reason reason = available == PrivilegeBackend.State.NEEDS_AUTHORIZATION
+                        ? FailureDiagnostics.Reason.AUTHORIZATION_REQUIRED
+                        : available == PrivilegeBackend.State.DENIED ? FailureDiagnostics.Reason.PERMISSION_DENIED
+                        : available == PrivilegeBackend.State.UNAVAILABLE ? FailureDiagnostics.Reason.BACKEND_UNAVAILABLE
+                        : FailureDiagnostics.Reason.UNKNOWN;
+                FailureDiagnostics.Stage stage = available == PrivilegeBackend.State.NEEDS_AUTHORIZATION
+                        || available == PrivilegeBackend.State.DENIED
+                        ? FailureDiagnostics.Stage.AUTHORIZING : FailureDiagnostics.Stage.CONNECTING;
+                FailureDiagnostics.Outcome outcome = available == PrivilegeBackend.State.NEEDS_AUTHORIZATION
+                        || available == PrivilegeBackend.State.DENIED
+                        ? FailureDiagnostics.Outcome.REJECTED : FailureDiagnostics.Outcome.FAILED;
+                recordConnection(stage, outcome, reason, null);
+                connectionOperationId = null;
                 return;
             }
             bindRemote();
@@ -280,6 +307,8 @@ public final class TaskServiceManager {
             state = PrivilegeBackend.State.BINDING;
             long attempt = ++generation;
             binding = true;
+            recordConnection(FailureDiagnostics.Stage.CONNECTING, FailureDiagnostics.Outcome.UNCONFIRMED,
+                    FailureDiagnostics.Reason.UNKNOWN, null);
             lastConnectionEvent = "binding generation=" + attempt;
             bindStartedAt = SystemClock.elapsedRealtime();
             remoteConnection = new ServiceConnection() {
@@ -300,6 +329,9 @@ public final class TaskServiceManager {
             backend.bind(remoteConnection);
         } catch (Exception e) {
             Log.e(TAG, "bind_failed", e);
+            recordConnection(FailureDiagnostics.Stage.CONNECTING, FailureDiagnostics.Outcome.FAILED,
+                    FailureDiagnostics.Reason.BIND_FAILED, null);
+            connectionOperationId = null;
             disconnect("bind_failed");
         }
     }
@@ -329,6 +361,9 @@ public final class TaskServiceManager {
         failures = 0;
         handler.removeCallbacks(bindTimeout);
         lastConnectionEvent = "ready generation=" + attempt;
+        recordConnection(FailureDiagnostics.Stage.SERVICE_READY, FailureDiagnostics.Outcome.COMPLETED,
+                FailureDiagnostics.Reason.UNKNOWN, connectedBackend(ITaskService.Stub.asInterface(service)));
+        connectionOperationId = null;
         Log.i(TAG, "bind_ready generation=" + attempt + " elapsed_ms="
                 + (SystemClock.elapsedRealtime() - bindStartedAt) + " owners=" + consumers.size());
         for (ServiceConnection consumer : new ArrayList<>(consumers.keySet())) {
@@ -342,6 +377,20 @@ public final class TaskServiceManager {
         boolean switching = state == PrivilegeBackend.State.SWITCHING;
         lastConnectionEvent = reason;
         boolean wasConnected = binder != null;
+        if (wasConnected || connectionOperationId != null) {
+            if (connectionOperationId == null) connectionOperationId = UUID.randomUUID().toString();
+            FailureDiagnostics.Reason diagnosticReason = "bind_timeout".equals(reason)
+                    ? FailureDiagnostics.Reason.TIMEOUT
+                    : "service_disconnected".equals(reason) || "shizuku_died".equals(reason)
+                        || "task_service_died".equals(reason) || "binder_not_alive".equals(reason)
+                        || "connected_binder_dead".equals(reason)
+                        ? FailureDiagnostics.Reason.SERVICE_DISCONNECTED
+                        : FailureDiagnostics.Reason.BIND_FAILED;
+            recordConnection(wasConnected ? FailureDiagnostics.Stage.SERVICE_DISCONNECTED : FailureDiagnostics.Stage.CONNECTING,
+                    FailureDiagnostics.Outcome.FAILED,
+                    diagnosticReason, wasConnected ? transportKind() : null);
+            connectionOperationId = null;
+        }
         Log.w(TAG, "disconnected reason=" + reason + " owners=" + consumers.size());
         detach();
         if (wasConnected) {
@@ -355,6 +404,26 @@ public final class TaskServiceManager {
             if (mode == PrivilegeMode.SHIZUKU || ++failures <= 2) handler.postDelayed(retry, mode == PrivilegeMode.ROOT ? 1000L * failures : 1000);
             else state = PrivilegeBackend.State.ERROR;
         }
+    }
+
+    private FailureDiagnostics.PrivilegeBackend backendKind() {
+        return mode == PrivilegeMode.ROOT ? FailureDiagnostics.PrivilegeBackend.ROOT
+                : FailureDiagnostics.PrivilegeBackend.SHIZUKU;
+    }
+
+    private FailureDiagnostics.PrivilegeBackend transportKind() {
+        if (backend instanceof RootBackend) return FailureDiagnostics.PrivilegeBackend.ROOT;
+        if (backend instanceof ShizukuBackend) return FailureDiagnostics.PrivilegeBackend.SHIZUKU;
+        return null;
+    }
+
+    private void recordConnection(FailureDiagnostics.Stage stage, FailureDiagnostics.Outcome outcome,
+            FailureDiagnostics.Reason reason, FailureDiagnostics.PrivilegeBackend actualBackend) {
+        Context appContext = context;
+        String operationId = connectionOperationId;
+        if (appContext == null || operationId == null) return;
+        FailureDiagnostics.recordPrivilegeConnection(appContext, operationId, stage, outcome, reason,
+                backendKind(), actualBackend);
     }
 
     private void detach() {

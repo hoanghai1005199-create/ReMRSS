@@ -23,6 +23,18 @@ public class RootBackendDeviceTest {
     private final Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
     private void main(Runnable action) { InstrumentationRegistry.getInstrumentation().runOnMainSync(action); }
 
+    private void assertRecordedPrivilegeConnection(String selected, String actual) throws Exception {
+        org.json.JSONArray records = FailureDiagnostics.report(context).getJSONArray("records");
+        for (int index = 0; index < records.length(); index++) {
+            JSONObject record = records.getJSONObject(index);
+            if ("privilege".equals(record.optString("feature"))
+                    && "service_ready".equals(record.optString("stage"))
+                    && selected.equals(record.optString("selectedBackend"))
+                    && actual.equals(record.optString("actualBackend"))) return;
+        }
+        fail("No observed privileged connection record for selected=" + selected + " actual=" + actual);
+    }
+
     private String shell(String command) throws Exception {
         try (java.io.InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(
                 InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand(command));
@@ -58,6 +70,7 @@ public class RootBackendDeviceTest {
                     ready.await(40, TimeUnit.SECONDS));
             ITaskService service = remote.get();
             assertNotNull(service);
+            assertRecordedPrivilegeConnection("root", "root");
             assertNull("The Binder must cross a process boundary", service.asBinder().queryLocalInterface("top.zainzh.rearscreen.ITaskService"));
             JSONObject report = new JSONObject(service.getCompatibilityDiagnostics());
             assertEquals(0, report.getInt("serviceUid"));
@@ -240,6 +253,7 @@ public class RootBackendDeviceTest {
             assertTrue(switched.await(10, TimeUnit.SECONDS)); assertNull(error.get());
             main(() -> { if (rikka.shizuku.Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) rikka.shizuku.Shizuku.requestPermission(992); });
             assertTrue("Allow the validation app in the Shizuku permission dialog", shizukuReady.await(50, TimeUnit.SECONDS));
+            assertRecordedPrivilegeConnection("shizuku", "shizuku");
             JSONObject report = new JSONObject(api.get().getCompatibilityDiagnostics());
             assertTrue(report.getInt("serviceUid") == 0 || report.getInt("serviceUid") == 2000);
             assertTrue(new JSONObject(api.get().getRearDisplayState()).getInt("selectedId") > 0);

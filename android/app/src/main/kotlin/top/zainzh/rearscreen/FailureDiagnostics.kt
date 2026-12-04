@@ -9,16 +9,17 @@ import java.util.UUID
 /** Typed, host-owned evidence for feature operations. Payload values cannot carry source content. */
 internal object FailureDiagnostics {
     private const val WINDOW_MS = 72L * 60 * 60 * 1000
-    private const val AGGREGATE_WINDOW_MS = 15L * 60 * 1000
+    internal const val AGGREGATE_WINDOW_MS = 15L * 60 * 1000
     private const val MAX_BYTES = 256 * 1024
     private const val FILE_NAME = "feature-diagnostics.json"
     private val storeLock = Any()
 
-    enum class Feature { CAST, DISPLAY, CHARGING, NOTIFICATION, WALLPAPER, SCREENSHOT, RECORDING, MOD, UPDATE }
-    enum class Entry { PAGE, TILE, URI, BACKGROUND, WALLPAPER_STUDIO, MOD_INSTALLER, UPDATE_SCREEN }
+    enum class Feature { CAST, DISPLAY, CHARGING, NOTIFICATION, WALLPAPER, SCREENSHOT, RECORDING, MOD, UPDATE, PRIVILEGE }
+    enum class Entry { PAGE, TILE, URI, BACKGROUND, WALLPAPER_STUDIO, MOD_INSTALLER, UPDATE_SCREEN, PRIVILEGE_MANAGER }
     enum class Stage {
-        LISTENING, TRIGGERED, CONNECTING, AUTHORIZING, SERVICE_READY, CANDIDATE_FORMAT_VALIDATION,
-        BACKUP, WRITE, READ_BACK, RESTORE, PREPARE, START, RENDER, STOP, ENCODE, SAVE, VERIFY, HANDOFF
+        TRIGGERED, CONNECTING, AUTHORIZING, SERVICE_READY, CANDIDATE_FORMAT_VALIDATION,
+        BACKUP, WRITE, READ_BACK, RESTORE, PREPARE, START, RENDER, STOP, ENCODE, SAVE, VERIFY, HANDOFF,
+        SERVICE_DISCONNECTED, LISTENING
     }
     enum class Outcome { COMPLETED, SKIPPED, REJECTED, PARTIAL, FAILED, UNCONFIRMED }
     enum class Reason {
@@ -27,14 +28,16 @@ internal object FailureDiagnostics {
         POLICY_DISABLED, CAPSULE_ROUTED, CHARGING_DISCONNECTED, DUPLICATE_TRIGGER,
         NOTIFICATION_CALLBACK, NOTIFICATION_ONGOING, NOTIFICATION_SELF,
         NOTIFICATION_NOT_SELECTED, NOTIFICATION_DND, NOTIFICATION_NOT_COVERED,
-        NOTIFICATION_AUTOGROUP, NOTIFICATION_DISPLAY_FAILED, NOTIFICATION_PROCESSING_FAILED, UNKNOWN
+        NOTIFICATION_AUTOGROUP, NOTIFICATION_DISPLAY_FAILED, NOTIFICATION_PROCESSING_FAILED,
+        AUTHORIZATION_REQUIRED, BACKEND_UNAVAILABLE, BIND_FAILED, UNKNOWN
     }
     enum class Evidence {
         SOURCE_NOT_WRITTEN, BACKUP_CONFIRMED, WRITE_CONFIRMED, READ_BACK_CONFIRMED,
         CONTENT_DRAW_TRAVERSAL_OBSERVED
     }
+    enum class PrivilegeBackend { SHIZUKU, ROOT }
 
-    data class Record(
+    data class Record @JvmOverloads constructor(
         val operationId: String,
         val timestampMs: Long,
         val feature: Feature,
@@ -44,6 +47,8 @@ internal object FailureDiagnostics {
         val reason: Reason,
         val evidence: Set<Evidence>,
         val appVersion: String = BuildConfig.VERSION_NAME,
+        val selectedBackend: PrivilegeBackend? = null,
+        val actualBackend: PrivilegeBackend? = null,
     ) {
         fun toJson() = JSONObject()
             .put("operationId", operationId)
@@ -54,6 +59,8 @@ internal object FailureDiagnostics {
             .put("stage", stage.name.lowercase())
             .put("outcome", outcome.name.lowercase())
             .put("reason", reason.name.lowercase())
+            .apply { selectedBackend?.let { put("selectedBackend", it.name.lowercase()) } }
+            .apply { actualBackend?.let { put("actualBackend", it.name.lowercase()) } }
             .put("evidence", JSONArray().apply { evidence.sortedBy { it.name }.forEach { put(it.name.lowercase()) } })
     }
 
@@ -99,6 +106,21 @@ internal object FailureDiagnostics {
             .filterIsInstance<AiRearWallpaperArchive.UnsupportedFormat>()
             .firstOrNull()
 
+    @JvmStatic
+    fun recordPrivilegeConnection(
+        context: Context,
+        operationId: String,
+        stage: Stage,
+        outcome: Outcome,
+        reason: Reason,
+        selectedBackend: PrivilegeBackend,
+        actualBackend: PrivilegeBackend? = null,
+    ) {
+        record(context, Record(operationId, System.currentTimeMillis(), Feature.PRIVILEGE,
+            Entry.PRIVILEGE_MANAGER, stage, outcome, reason, emptySet(),
+            selectedBackend = selectedBackend, actualBackend = actualBackend))
+    }
+
     /** A repeated stage for one operation replaces the prior state and accumulates confirmed evidence. */
     fun record(context: Context, record: Record) {
         if (!validOperationId(record.operationId) || !validVersion(record.appVersion)) return
@@ -127,25 +149,39 @@ internal object FailureDiagnostics {
         aggregate(context, feature, entry, reason, timestampMs, 1)
 
     /** Add a bounded anonymous callback count in one ledger write. */
-    fun aggregate(context: Context, feature: Feature, entry: Entry, reason: Reason, timestampMs: Long, increment: Int) {
-        if (increment <= 0) return
+    fun aggregate(context: Context, feature: Feature, entry: Entry, reason: Reason, timestampMs: Long, increment: Int) =
+        aggregate(context, feature, entry, reason, timestampMs, timestampMs, increment)
+
+    /** Preserve the observed interval while writing a buffered count into its actual 15-minute bucket. */
+    fun aggregate(
+        context: Context,
+        feature: Feature,
+        entry: Entry,
+        reason: Reason,
+        windowStartMs: Long,
+        windowEndMs: Long,
+        increment: Int,
+    ) {
+        if (increment <= 0 || windowStartMs > windowEndMs) return
         synchronized(storeLock) { runCatching {
             val now = System.currentTimeMillis()
-            if (!inWindow(timestampMs, now)) return
+            if (!inWindow(windowStartMs, now) || !inWindow(windowEndMs, now)) return
             val file = File(context.noBackupFilesDir, FILE_NAME)
             val existing = read(file)
             val keptRecords = existing.records.filter { inWindow(it.timestampMs, now) }
             val keptAggregates = existing.aggregates.filter { it.windowStartMs >= now - WINDOW_MS }.toMutableList()
             val expired = existing.records.size - keptRecords.size + existing.aggregates.size - keptAggregates.size
-            val bucket = timestampMs / AGGREGATE_WINDOW_MS * AGGREGATE_WINDOW_MS
+            val bucket = windowStartMs / AGGREGATE_WINDOW_MS * AGGREGATE_WINDOW_MS
+            if (windowEndMs / AGGREGATE_WINDOW_MS * AGGREGATE_WINDOW_MS != bucket) return
             val index = keptAggregates.indexOfFirst {
                 it.feature == feature && it.entry == entry && it.reason == reason &&
                     it.bucketStartMs == bucket && it.appVersion == BuildConfig.VERSION_NAME
             }
-            if (index < 0) keptAggregates += AggregateRecord(feature, entry, reason, bucket, timestampMs, timestampMs, increment)
+            if (index < 0) keptAggregates += AggregateRecord(feature, entry, reason, bucket,
+                windowStartMs, windowEndMs, increment)
             else keptAggregates[index] = keptAggregates[index].let {
-                it.copy(windowStartMs = minOf(it.windowStartMs, timestampMs),
-                    windowEndMs = maxOf(it.windowEndMs, timestampMs),
+                it.copy(windowStartMs = minOf(it.windowStartMs, windowStartMs),
+                    windowEndMs = maxOf(it.windowEndMs, windowEndMs),
                     count = (it.count.toLong() + increment).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
             }
             write(file, Ledger(keptRecords, keptAggregates, existing.evicted + expired))
@@ -252,7 +288,11 @@ internal object FailureDiagnostics {
                     buildSet {
                         for (evidenceIndex in 0 until evidence.length())
                             add(Evidence.valueOf(evidence.getString(evidenceIndex).uppercase()))
-                    }, version)
+                    }, version,
+                    value.optString("selectedBackend").takeIf { it.isNotEmpty() && it != "null" }
+                        ?.let { PrivilegeBackend.valueOf(it.uppercase()) },
+                    value.optString("actualBackend").takeIf { it.isNotEmpty() && it != "null" }
+                        ?.let { PrivilegeBackend.valueOf(it.uppercase()) })
             }
         }
         val aggregates = mutableListOf<AggregateRecord>()

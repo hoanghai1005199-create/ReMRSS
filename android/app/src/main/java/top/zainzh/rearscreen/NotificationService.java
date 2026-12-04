@@ -66,7 +66,7 @@ public class NotificationService extends NotificationListenerService {
     private final java.util.concurrent.ExecutorService animationWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final java.util.concurrent.ScheduledExecutorService notificationDiagnosticsWorker =
             java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
-    private final java.util.concurrent.ConcurrentHashMap<FailureDiagnostics.Reason, java.util.concurrent.atomic.AtomicInteger>
+    private final java.util.concurrent.ConcurrentHashMap<NotificationDiagnosticKey, PendingNotificationDiagnostic>
             notificationDiagnosticCounts = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<Long, String> notificationDiagnosticOperations =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -90,6 +90,45 @@ public class NotificationService extends NotificationListenerService {
             this.session = session; this.packageName = packageName; this.title = title; this.text = text;
             this.expiresAtElapsedRealtimeMs = expiresAtElapsedRealtimeMs; this.listener = listener;
             this.activityReset = new OwnedNotificationActivityReset(session.id, expiresAtElapsedRealtimeMs);
+        }
+    }
+
+    private static final class NotificationDiagnosticKey {
+        final FailureDiagnostics.Reason reason;
+        final long bucketStartMs;
+        NotificationDiagnosticKey(FailureDiagnostics.Reason reason, long bucketStartMs) {
+            this.reason = reason; this.bucketStartMs = bucketStartMs;
+        }
+        @Override public boolean equals(Object other) {
+            if (!(other instanceof NotificationDiagnosticKey)) return false;
+            NotificationDiagnosticKey key = (NotificationDiagnosticKey) other;
+            return reason == key.reason && bucketStartMs == key.bucketStartMs;
+        }
+        @Override public int hashCode() { return java.util.Objects.hash(reason, bucketStartMs); }
+    }
+
+    private static final class PendingNotificationDiagnostic {
+        long windowStartMs = Long.MAX_VALUE;
+        long windowEndMs = Long.MIN_VALUE;
+        int count;
+        void add(long timestampMs) {
+            windowStartMs = Math.min(windowStartMs, timestampMs);
+            windowEndMs = Math.max(windowEndMs, timestampMs);
+            if (count < Integer.MAX_VALUE) count++;
+        }
+        NotificationDiagnosticBatch drain() {
+            if (count == 0) return null;
+            NotificationDiagnosticBatch batch = new NotificationDiagnosticBatch(windowStartMs, windowEndMs, count);
+            windowStartMs = Long.MAX_VALUE; windowEndMs = Long.MIN_VALUE; count = 0;
+            return batch;
+        }
+    }
+
+    private static final class NotificationDiagnosticBatch {
+        final long windowStartMs, windowEndMs;
+        final int count;
+        NotificationDiagnosticBatch(long windowStartMs, long windowEndMs, int count) {
+            this.windowStartMs = windowStartMs; this.windowEndMs = windowEndMs; this.count = count;
         }
     }
     
@@ -620,8 +659,15 @@ public class NotificationService extends NotificationListenerService {
     
     /** Coalesce high-frequency filter callbacks before touching the persistent ledger. */
     private void queueNotificationDiagnostic(FailureDiagnostics.Reason reason) {
-        notificationDiagnosticCounts.computeIfAbsent(reason, ignored -> new java.util.concurrent.atomic.AtomicInteger())
-                .updateAndGet(count -> count == Integer.MAX_VALUE ? count : count + 1);
+        long timestampMs = System.currentTimeMillis();
+        long bucketStartMs = timestampMs / FailureDiagnostics.AGGREGATE_WINDOW_MS
+                * FailureDiagnostics.AGGREGATE_WINDOW_MS;
+        NotificationDiagnosticKey key = new NotificationDiagnosticKey(reason, bucketStartMs);
+        notificationDiagnosticCounts.compute(key, (ignored, pending) -> {
+            if (pending == null) pending = new PendingNotificationDiagnostic();
+            pending.add(timestampMs);
+            return pending;
+        });
     }
 
     private void queueNotificationRecord(FailureDiagnostics.Record record) {
@@ -633,11 +679,21 @@ public class NotificationService extends NotificationListenerService {
     }
 
     void flushNotificationDiagnostics() {
-        for (java.util.Map.Entry<FailureDiagnostics.Reason, java.util.concurrent.atomic.AtomicInteger> entry
-                : notificationDiagnosticCounts.entrySet()) {
-            int count = entry.getValue().getAndSet(0);
-            if (count > 0) FailureDiagnostics.INSTANCE.aggregate(this, FailureDiagnostics.Feature.NOTIFICATION,
-                    FailureDiagnostics.Entry.BACKGROUND, entry.getKey(), System.currentTimeMillis(), count);
+        java.util.List<java.util.Map.Entry<NotificationDiagnosticKey, NotificationDiagnosticBatch>> batches =
+                new java.util.ArrayList<>();
+        for (NotificationDiagnosticKey key : notificationDiagnosticCounts.keySet()) {
+            notificationDiagnosticCounts.computeIfPresent(key, (existingKey, pending) -> {
+                NotificationDiagnosticBatch batch = pending.drain();
+                if (batch != null) batches.add(new java.util.AbstractMap.SimpleImmutableEntry<>(existingKey, batch));
+                return null;
+            });
+        }
+        for (java.util.Map.Entry<NotificationDiagnosticKey, NotificationDiagnosticBatch> entry : batches) {
+            NotificationDiagnosticKey key = entry.getKey();
+            NotificationDiagnosticBatch batch = entry.getValue();
+            FailureDiagnostics.INSTANCE.aggregate(this, FailureDiagnostics.Feature.NOTIFICATION,
+                    FailureDiagnostics.Entry.BACKGROUND, key.reason,
+                    batch.windowStartMs, batch.windowEndMs, batch.count);
         }
     }
 
@@ -1469,7 +1525,7 @@ public class NotificationService extends NotificationListenerService {
         String operationId = notificationListenerOperationId;
         if (operationId != null) queueNotificationRecord(new FailureDiagnostics.Record(operationId,
                 System.currentTimeMillis(), FailureDiagnostics.Feature.NOTIFICATION,
-                FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Stage.LISTENING,
+                FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Stage.SERVICE_DISCONNECTED,
                 FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.SERVICE_DISCONNECTED,
                 java.util.Collections.emptySet(), BuildConfig.VERSION_NAME));
         notificationListenerOperationId = null;
