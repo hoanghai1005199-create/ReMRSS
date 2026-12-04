@@ -7,9 +7,27 @@ import java.io.IOException
 
 /** Only the dedicated operations are exposed to the editor. */
 internal class AiRearWallpaperConnection(private val remote: ITaskService) : AiRearWallpaperJournal.Store {
+    var backupConfirmed = false
+        private set
+    var writeRequested = false
+        private set
+    var writeConfirmed = false
+        private set
+    var writeRejected = false
+        private set
+    var restoreConflict = false
+        private set
+
     private fun requireCurrent() {
         if (!TaskServiceManager.isConnectedServiceCurrent(remote)) throw IOException("CONTROL_SERVICE_DISCONNECTED")
     }
+
+    private fun definiteNoWriteRejection(failure: Throwable): Boolean =
+        generateSequence(failure) { it.cause }.take(4).any { cause ->
+            cause is SecurityException || cause.message in setOf(
+                "WALLPAPER_CHANGED", "WALLPAPER_ADOPTION_CHANGED", "WALLPAPER_ADOPTION_NOT_WRITTEN",
+            )
+        }
 
     fun <T> withMutation(context: Context, operation: () -> T): T {
         PrivilegeOperations.begin()
@@ -24,6 +42,7 @@ internal class AiRearWallpaperConnection(private val remote: ITaskService) : AiR
 
     override fun readArchive(id: String, destination: File) {
         write(id, false, destination)
+        if (!writeRequested) backupConfirmed = true
     }
 
     fun write(id: String, thumbnail: Boolean, destination: File): String =
@@ -50,7 +69,10 @@ internal class AiRearWallpaperConnection(private val remote: ITaskService) : AiR
         requireCurrent()
         return ParcelFileDescriptor.open(original, ParcelFileDescriptor.MODE_READ_ONLY).use { expected ->
             ParcelFileDescriptor.open(replacement, ParcelFileDescriptor.MODE_READ_ONLY).use { candidate ->
-                remote.adoptAiRearWallpaper(id, ticket, expected, candidate)
+                writeRequested = true
+                val rejection = remote.adoptAiRearWallpaper(id, ticket, expected, candidate)
+                if (rejection.isEmpty()) writeConfirmed = true else writeRejected = true
+                rejection
             }
         }
     }
@@ -59,7 +81,14 @@ internal class AiRearWallpaperConnection(private val remote: ITaskService) : AiR
         requireCurrent()
         ParcelFileDescriptor.open(original, ParcelFileDescriptor.MODE_READ_ONLY).use { expected ->
             ParcelFileDescriptor.open(replacement, ParcelFileDescriptor.MODE_READ_ONLY).use { candidate ->
-                remote.replaceAiRearWallpaper(id, expected, candidate)
+                writeRequested = true
+                try {
+                    remote.replaceAiRearWallpaper(id, expected, candidate)
+                    writeConfirmed = true
+                } catch (failure: Exception) {
+                    if (definiteNoWriteRejection(failure)) writeRejected = true
+                    throw failure
+                }
             }
         }
     }
@@ -67,7 +96,15 @@ internal class AiRearWallpaperConnection(private val remote: ITaskService) : AiR
         requireCurrent()
         return ParcelFileDescriptor.open(applied, ParcelFileDescriptor.MODE_READ_ONLY).use { installed ->
             ParcelFileDescriptor.open(original, ParcelFileDescriptor.MODE_READ_ONLY).use { preimage ->
-                remote.restoreAiRearWallpaper(id, installed, preimage)
+                writeRequested = true
+                try {
+                    val restored = remote.restoreAiRearWallpaper(id, installed, preimage)
+                    if (restored) writeConfirmed = true else restoreConflict = true
+                    restored
+                } catch (failure: Exception) {
+                    if (definiteNoWriteRejection(failure)) writeRejected = true
+                    throw failure
+                }
             }
         }
     }

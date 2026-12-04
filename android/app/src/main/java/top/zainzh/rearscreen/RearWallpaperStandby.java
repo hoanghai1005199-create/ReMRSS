@@ -50,14 +50,16 @@ final class RearWallpaperStandby {
         final ComponentName target;
         final ITaskService remote;
         final BooleanSupplier bindingCurrent;
+        final String operationId;
         final long acceptedAt = SystemClock.uptimeMillis();
         PendingActivation(int rear, String unique, ComponentName target, ITaskService remote,
-                          BooleanSupplier bindingCurrent) {
+                          BooleanSupplier bindingCurrent, String operationId) {
             this.rear = rear;
             this.unique = unique;
             this.target = target;
             this.remote = remote;
             this.bindingCurrent = bindingCurrent;
+            this.operationId = operationId;
         }
     }
     private int round;
@@ -66,6 +68,7 @@ final class RearWallpaperStandby {
     private String rearUnique;
     private boolean fromAppList;
     private BooleanSupplier bindingCurrent;
+    private String wallpaperOperationId;
     private final Runnable parkDeadline = () -> {
         if (phase == Phase.SETTING_UP || phase == Phase.PARKING) retire("park_not_acknowledged");
     };
@@ -97,19 +100,20 @@ final class RearWallpaperStandby {
     // Zero means accepted or already being handled. Otherwise return a localized status for the tap.
     @StringRes
     static int requestApp(int rear, String unique, ComponentName target, ITaskService remote,
-                          BooleanSupplier bindingCurrent) {
+                          BooleanSupplier bindingCurrent, String operationId) {
         if (target == null) return reject("parked_target_unavailable", R.string.ai_rear_shortcuts_app_failed);
-        return request(rear, unique, target, remote, bindingCurrent);
+        return request(rear, unique, target, remote, bindingCurrent, operationId);
     }
 
     @StringRes
-    static int requestAllApps(int rear, String unique, ITaskService remote, BooleanSupplier bindingCurrent) {
-        return request(rear, unique, null, remote, bindingCurrent);
+    static int requestAllApps(int rear, String unique, ITaskService remote, BooleanSupplier bindingCurrent,
+                              String operationId) {
+        return request(rear, unique, null, remote, bindingCurrent, operationId);
     }
 
     @StringRes
     private static int request(int rear, String unique, ComponentName target, ITaskService remote,
-                               BooleanSupplier bindingCurrent) {
+                               BooleanSupplier bindingCurrent, String operationId) {
         RearWallpaperStandby probe = preparedHost;
         boolean returningToGrid = probe != null && probe.earlyHandoff
                 && (probe.phase == Phase.RETURNING || probe.phase == Phase.PARKING);
@@ -135,7 +139,7 @@ final class RearWallpaperStandby {
                 if (probe.pendingActivation != null) return 0;
                 if (probe.host.getDisplay().getState() != Display.STATE_ON)
                     return reject("parked_cast_state_changed", R.string.ai_rear_shortcuts_app_failed);
-                probe.pendingActivation = new PendingActivation(rear, unique, target, remote, bindingCurrent);
+                probe.pendingActivation = new PendingActivation(rear, unique, target, remote, bindingCurrent, operationId);
                 Log.i(TAG, "resume_queued_after_handoff task=" + probe.host.getTaskId());
                 return 0;
             }
@@ -148,6 +152,7 @@ final class RearWallpaperStandby {
                 if (probe.host.getDisplay().getState() != Display.STATE_ON)
                     return reject("parked_cast_state_changed", R.string.ai_rear_shortcuts_app_failed);
                 probe.target = target;
+                probe.wallpaperOperationId = operationId;
                 probe.authority = remote;
                 probe.rearUnique = unique;
                 probe.bindingCurrent = bindingCurrent;
@@ -202,6 +207,7 @@ final class RearWallpaperStandby {
 
     private void activationTimedOut() {
         if (phase != Phase.ACTIVATING) return;
+        recordWallpaperStart(FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.TIMEOUT);
         if (requestBound()) showFeedback(host, rear, AiRearWallpaperSupport.allowsShortcut(host)
                 ? R.string.ai_rear_shortcuts_app_failed : R.string.ai_rear_unlocked_blocked);
         retire("no_rear_focus");
@@ -214,6 +220,7 @@ final class RearWallpaperStandby {
     }
 
     private void startTarget(ComponentName component) {
+        if (wallpaperOperationId == null) wallpaperOperationId = java.util.UUID.randomUUID().toString();
         target = component;
         phase = Phase.PRESENTING;
         round++;
@@ -252,7 +259,9 @@ final class RearWallpaperStandby {
             retire("parked_start_recovery_stale");
             return;
         }
+        recordWallpaperStart(FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.UNKNOWN);
         if (!AiRearWallpaperSupport.allowsShortcut(host)) { denyAndPark(); return; }
+        wallpaperOperationId = null;
         openPicker(true);
     }
 
@@ -292,7 +301,8 @@ final class RearWallpaperStandby {
         PendingActivation next = pendingActivation;
         pendingActivation = null;
         if (next != null && SystemClock.uptimeMillis() - next.acceptedAt < 4_500) {
-            int feedback = request(next.rear, next.unique, next.target, next.remote, next.bindingCurrent);
+            int feedback = request(next.rear, next.unique, next.target, next.remote, next.bindingCurrent,
+                    next.operationId);
             if (feedback != 0) showFeedback(host, rear, feedback);
         }
     }
@@ -398,10 +408,21 @@ final class RearWallpaperStandby {
     }
 
     void recordStarted(JSONObject state) {
+        recordWallpaperStart(FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN);
+        wallpaperOperationId = null;
         Log.i(TAG, "virtual_state=" + state.optString("state") + " host=" + state.optInt("host")
                 + " display=" + state.optInt("display") + " targetTask=" + state.optInt("task")
                 + " round=" + round + " source=" + source() + " package=" + state.optString("package")
                 + " locked=" + locked(host));
+    }
+
+    private void recordWallpaperStart(FailureDiagnostics.Outcome outcome, FailureDiagnostics.Reason reason) {
+        String operationId = wallpaperOperationId;
+        if (operationId == null) return;
+        FailureDiagnostics.INSTANCE.record(host.getApplicationContext(), new FailureDiagnostics.Record(operationId,
+                System.currentTimeMillis(), FailureDiagnostics.Feature.WALLPAPER,
+                FailureDiagnostics.Entry.WALLPAPER_SHORTCUT, FailureDiagnostics.Stage.START,
+                outcome, reason, java.util.Collections.emptySet(), BuildConfig.VERSION_NAME));
     }
 
     static StateFlow<Readiness> readiness() { return readiness; }
@@ -429,6 +450,8 @@ final class RearWallpaperStandby {
 
     void retire(String reason) {
         if (phase == Phase.CLOSED || host.isFinishing()) return;
+        if (phase == Phase.ACTIVATING || phase == Phase.PRESENTING)
+            recordWallpaperStart(FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.UNKNOWN);
         phase = Phase.CLOSED;
         pendingActivation = null;
         main.removeCallbacksAndMessages(null);

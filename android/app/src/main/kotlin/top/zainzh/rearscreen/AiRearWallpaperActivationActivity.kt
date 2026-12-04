@@ -34,8 +34,16 @@ class AiRearWallpaperActivationActivity : Activity() {
         val tap = runCatching { installations.resolve(uri.encodedAuthority, uri.encodedPath) }.getOrNull() ?: return
         val tile = tap.tile
         if (tile == AiRearGrid.Tile.Empty) return
+        val operationId = java.util.UUID.randomUUID().toString()
+        fun recordStart(outcome: FailureDiagnostics.Outcome, reason: FailureDiagnostics.Reason) {
+            FailureDiagnostics.record(applicationContext, FailureDiagnostics.Record(operationId,
+                System.currentTimeMillis(), FailureDiagnostics.Feature.WALLPAPER,
+                FailureDiagnostics.Entry.WALLPAPER_SHORTCUT, FailureDiagnostics.Stage.START,
+                outcome, reason, emptySet()))
+        }
         fun showFeedback(message: Int) = RearWallpaperStandby.showFeedback(this, RearDisplay.id(), message)
         if (!AiRearWallpaperSupport.allowsShortcut(this)) {
+            recordStart(FailureDiagnostics.Outcome.REJECTED, FailureDiagnostics.Reason.PERMISSION_DENIED)
             showFeedback(R.string.ai_rear_unlocked_blocked)
             return
         }
@@ -43,6 +51,7 @@ class AiRearWallpaperActivationActivity : Activity() {
             runCatching { ModPackageStore.usableWallpaperTheme(this, it) != null }.getOrDefault(false)
         } ?: true
         if (!themeAvailable()) {
+            recordStart(FailureDiagnostics.Outcome.SKIPPED, FailureDiagnostics.Reason.VALIDATION_FAILED)
             showFeedback(R.string.ai_rear_theme_paused_short)
             return
         }
@@ -50,27 +59,42 @@ class AiRearWallpaperActivationActivity : Activity() {
         if (remote == null || !AiRearWallpaperSupport.launcherReady(this)) {
             val feedback = if (TaskServiceManager.canConnect(this)) R.string.ai_rear_shortcuts_not_prepared
                 else R.string.ai_rear_shortcuts_connect
+            recordStart(FailureDiagnostics.Outcome.REJECTED,
+                if (TaskServiceManager.canConnect(this)) FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE
+                else FailureDiagnostics.Reason.SERVICE_DISCONNECTED)
             showFeedback(feedback)
             return
         }
         val stillBound = java.util.function.BooleanSupplier {
             runCatching { installations.isCurrent(tap) && themeAvailable() }.getOrDefault(false)
         }
-        val panel = runCatching { JSONObject(remote.rearDisplayState) }.getOrNull() ?: return
+        val panel = runCatching { JSONObject(remote.rearDisplayState) }.getOrNull() ?: run {
+            recordStart(FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.UNKNOWN)
+            return
+        }
         val rear = panel.optInt("selectedId", -1)
         val unique = panel.optString("selectedUnique")
-        if (rear <= 0 || panel.optString("reason") != "secondary_internal_panel" || !unique.startsWith("local:"))
+        if (rear <= 0 || panel.optString("reason") != "secondary_internal_panel" || !unique.startsWith("local:")) {
+            recordStart(FailureDiagnostics.Outcome.SKIPPED, FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE)
             return
+        }
         val feedback = when (tile) {
-            AiRearGrid.Tile.AllApps -> RearWallpaperStandby.requestAllApps(rear, unique, remote, stillBound)
+            AiRearGrid.Tile.AllApps -> RearWallpaperStandby.requestAllApps(rear, unique, remote, stillBound, operationId)
             AiRearGrid.Tile.Empty -> 0
             is AiRearGrid.Tile.App -> {
                 val target = ComponentName.unflattenFromString(tile.component)
                 if (AiRearAppCatalog.isCastTarget(this, target, packageName))
-                    RearWallpaperStandby.requestApp(rear, unique, target, remote, stillBound)
+                    RearWallpaperStandby.requestApp(rear, unique, target, remote, stillBound, operationId)
                 else R.string.ai_rear_shortcuts_app_failed
             }
         }
-        if (feedback != 0) RearWallpaperStandby.showFeedback(this, rear, feedback)
+        if (feedback == 0) {
+            // Acceptance means the standby flow owns the request; the asynchronous target launch
+            // is not observable from this no-display callback.
+            recordStart(FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN)
+        } else {
+            recordStart(FailureDiagnostics.Outcome.REJECTED, FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE)
+            RearWallpaperStandby.showFeedback(this, rear, feedback)
+        }
     }
 }

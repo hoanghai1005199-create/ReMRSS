@@ -508,32 +508,69 @@ internal class AiRearWallpaperEditor(
             if (request != sequence) return@launch
             loading = false
             if (area != null) previewViewport = area
-            result.onSuccess {
-                slots = it
-                if (activePlacement == null && it.none { item -> item.id == selected && item.available }) selected = null
+            result.onSuccess { values ->
+                slots = values
+                values.asSequence().filterNot { it.available }.forEach {
+                    FailureDiagnostics.aggregate(applicationContext, FailureDiagnostics.Feature.WALLPAPER,
+                        FailureDiagnostics.Entry.WALLPAPER_STUDIO, FailureDiagnostics.Reason.PREVIEW_UNAVAILABLE)
+                }
+                if (activePlacement == null && values.none { item -> item.id == selected && item.available }) selected = null
             }.onFailure {
                 slots = null
+                FailureDiagnostics.record(applicationContext, FailureDiagnostics.Record(
+                    java.util.UUID.randomUUID().toString(), System.currentTimeMillis(),
+                    FailureDiagnostics.Feature.WALLPAPER, FailureDiagnostics.Entry.WALLPAPER_STUDIO,
+                    FailureDiagnostics.Stage.LIST, FailureDiagnostics.Outcome.FAILED,
+                    FailureDiagnostics.Reason.UNKNOWN, emptySet()))
                 message = getString(R.string.ai_rear_read_error)
             }
         }
     }
 
     private fun thumbnail(remote: ITaskService, slot: Slot): Bitmap? {
-        val media = File.createTempFile("ai-rear-thumb-", ".media", cacheDir)
+        if (!slot.available) {
+            FailureDiagnostics.aggregate(applicationContext, FailureDiagnostics.Feature.WALLPAPER,
+                FailureDiagnostics.Entry.WALLPAPER_STUDIO, FailureDiagnostics.Reason.PREVIEW_UNAVAILABLE)
+            return null
+        }
+        val media = try {
+            File.createTempFile("ai-rear-thumb-", ".media", cacheDir)
+        } catch (_: Exception) {
+            FailureDiagnostics.aggregate(applicationContext, FailureDiagnostics.Feature.WALLPAPER,
+                FailureDiagnostics.Entry.WALLPAPER_STUDIO, FailureDiagnostics.Reason.PREVIEW_READ_FAILED)
+            return null
+        }
         try {
-            val kind = AiRearWallpaperConnection(remote).write(slot.id, true, media)
-            return when (kind) {
-                "video" -> MediaMetadataRetriever().use {
-                    it.setDataSource(media.path)
-                    it.getScaledFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 224)
-                }
-                "image" -> ImageDecoder.decodeBitmap(ImageDecoder.createSource(media)) { decoder, info, _ ->
-                    val scale = maxOf(1f, maxOf(info.size.width, info.size.height) / 320f)
-                    decoder.setTargetSize(maxOf(1, (info.size.width / scale).toInt()),
-                        maxOf(1, (info.size.height / scale).toInt()))
-                }
-                else -> null
+            val kind = try {
+                AiRearWallpaperConnection(remote).write(slot.id, true, media)
+            } catch (_: Exception) {
+                FailureDiagnostics.aggregate(applicationContext, FailureDiagnostics.Feature.WALLPAPER,
+                    FailureDiagnostics.Entry.WALLPAPER_STUDIO, FailureDiagnostics.Reason.PREVIEW_READ_FAILED)
+                return null
             }
+            val bitmap = try {
+                when (kind) {
+                    "video" -> MediaMetadataRetriever().use {
+                        it.setDataSource(media.path)
+                        it.getScaledFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 224)
+                    }
+                    "image" -> ImageDecoder.decodeBitmap(ImageDecoder.createSource(media)) { decoder, info, _ ->
+                        val scale = maxOf(1f, maxOf(info.size.width, info.size.height) / 320f)
+                        decoder.setTargetSize(maxOf(1, (info.size.width / scale).toInt()),
+                            maxOf(1, (info.size.height / scale).toInt()))
+                    }
+                    else -> null
+                }
+            } catch (_: Exception) {
+                FailureDiagnostics.aggregate(applicationContext, FailureDiagnostics.Feature.WALLPAPER,
+                    FailureDiagnostics.Entry.WALLPAPER_STUDIO, FailureDiagnostics.Reason.PREVIEW_DECODE_FAILED)
+                return null
+            }
+            if (bitmap == null) {
+                FailureDiagnostics.aggregate(applicationContext, FailureDiagnostics.Feature.WALLPAPER,
+                    FailureDiagnostics.Entry.WALLPAPER_STUDIO, FailureDiagnostics.Reason.PREVIEW_UNAVAILABLE)
+            }
+            return bitmap
         } finally { media.delete() }
     }
 
@@ -609,8 +646,8 @@ internal class AiRearWallpaperEditor(
         scope.launch {
             val (result, keepStandby) = withContext(Dispatchers.IO) {
                 synchronized(AiRearWallpaperInstallations.writeLock) {
+                    val connection = AiRearWallpaperConnection(remote)
                     val result = runCatching {
-                        val connection = AiRearWallpaperConnection(remote)
                         connection.withMutation(activity) {
                             val journal = installations.journal(placement, connection)
                             if (restore) {
@@ -664,6 +701,66 @@ internal class AiRearWallpaperEditor(
                             }
                         }
                     }
+                    val timestamp = System.currentTimeMillis()
+                    val success = result.getOrNull() == true
+                    val evidence = buildSet {
+                        if (connection.backupConfirmed || (restore && success))
+                            add(FailureDiagnostics.Evidence.BACKUP_CONFIRMED)
+                        if (connection.writeConfirmed) add(FailureDiagnostics.Evidence.WRITE_CONFIRMED)
+                        if (success) add(FailureDiagnostics.Evidence.READ_BACK_CONFIRMED)
+                        if (!restore && !connection.writeRequested && result.isFailure)
+                            add(FailureDiagnostics.Evidence.SOURCE_NOT_WRITTEN)
+                    }
+                    if (success) {
+                        FailureDiagnostics.record(applicationContext, FailureDiagnostics.Record(operationId, timestamp,
+                            FailureDiagnostics.Feature.WALLPAPER, FailureDiagnostics.Entry.WALLPAPER_STUDIO,
+                            if (restore) FailureDiagnostics.Stage.RESTORE else FailureDiagnostics.Stage.READ_BACK,
+                            FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN, evidence))
+                    } else if (result.isFailure || connection.restoreConflict) {
+                        val failure = result.exceptionOrNull()
+                        val reason = when {
+                            connection.restoreConflict -> FailureDiagnostics.Reason.RESTORE_CONFLICT
+                            failure?.message == "WALLPAPER_CHANGED" -> FailureDiagnostics.Reason.VALIDATION_FAILED
+                            failure is SecurityException -> FailureDiagnostics.Reason.PERMISSION_DENIED
+                            FailureDiagnostics.unsupportedWallpaperFormat(failure ?: Exception()) != null -> FailureDiagnostics.Reason.UNSUPPORTED_ARCHIVE
+                            failure?.message == "CONTROL_SERVICE_DISCONNECTED" -> FailureDiagnostics.Reason.SERVICE_DISCONNECTED
+                            failure?.message == "WALLPAPER_BACKUP_INCOMPLETE" -> FailureDiagnostics.Reason.BACKUP_INCOMPLETE
+                            failure?.message == "WALLPAPER_ADOPTION_CHANGED" -> FailureDiagnostics.Reason.VALIDATION_FAILED
+                            failure?.message == "WALLPAPER_ADOPTION_NOT_WRITTEN" -> FailureDiagnostics.Reason.STORAGE_FAILED
+                            failure?.message == "WALLPAPER_BACKUP_UNAVAILABLE" -> FailureDiagnostics.Reason.STORAGE_FAILED
+                            failure?.message == "WALLPAPER_ACCESS_UNSUPPORTED" -> FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE
+                            failure?.message == "RESTORE_WALLPAPER_FIRST" ||
+                                failure?.message == "WALLPAPER_USED_BY_OTHER_THEME" ||
+                                failure?.message == "WALLPAPER_LEGACY_OWNER_INSTALLED" -> FailureDiagnostics.Reason.RESOURCE_BUSY
+                            else -> FailureDiagnostics.Reason.UNKNOWN
+                        }
+                        val ambiguousWrite = connection.writeRequested && !connection.writeConfirmed &&
+                            !connection.writeRejected && !connection.restoreConflict
+                        val unsupportedFormat = FailureDiagnostics.unsupportedWallpaperFormat(failure ?: Exception()) != null
+                        val stage = when {
+                            unsupportedFormat -> FailureDiagnostics.Stage.CANDIDATE_FORMAT_VALIDATION
+                            connection.writeRejected && restore -> FailureDiagnostics.Stage.RESTORE
+                            connection.writeRejected -> FailureDiagnostics.Stage.WRITE
+                            connection.restoreConflict -> FailureDiagnostics.Stage.RESTORE
+                            ambiguousWrite && !connection.writeConfirmed -> if (restore) FailureDiagnostics.Stage.RESTORE else FailureDiagnostics.Stage.WRITE
+                            connection.writeConfirmed -> FailureDiagnostics.Stage.READ_BACK
+                            restore -> FailureDiagnostics.Stage.RESTORE
+                            else -> FailureDiagnostics.Stage.BACKUP
+                        }
+                        val outcome = when {
+                            unsupportedFormat || connection.writeRejected || connection.restoreConflict ||
+                                failure?.message == "RESTORE_WALLPAPER_FIRST" ||
+                                failure?.message == "WALLPAPER_USED_BY_OTHER_THEME" ||
+                                failure?.message == "WALLPAPER_LEGACY_OWNER_INSTALLED" -> FailureDiagnostics.Outcome.REJECTED
+                            ambiguousWrite || connection.writeConfirmed -> FailureDiagnostics.Outcome.UNCONFIRMED
+                            else -> FailureDiagnostics.Outcome.FAILED
+                        }
+                        val finalEvidence = if (connection.writeRejected)
+                            evidence + FailureDiagnostics.Evidence.SOURCE_NOT_WRITTEN else evidence
+                        FailureDiagnostics.record(applicationContext, FailureDiagnostics.Record(operationId, timestamp,
+                            FailureDiagnostics.Feature.WALLPAPER, FailureDiagnostics.Entry.WALLPAPER_STUDIO,
+                            stage, outcome, reason, finalEvidence))
+                    }
                     result to runCatching {
                         installations.hasLiveBinding { ModPackageStore.usableWallpaperTheme(activity, it) != null }
                     }.getOrDefault(true)
@@ -695,7 +792,12 @@ internal class AiRearWallpaperEditor(
         val placement = activePlacement ?: return
         val standby = RearWallpaperStandby.readiness()
         if (preparing || applying || standby.value != RearWallpaperStandby.Readiness.UNPREPARED) return
+        val operationId = java.util.UUID.randomUUID().toString()
         if (!RearCastMode.useVirtual(this)) {
+            FailureDiagnostics.record(applicationContext, FailureDiagnostics.Record(operationId,
+                System.currentTimeMillis(), FailureDiagnostics.Feature.WALLPAPER,
+                FailureDiagnostics.Entry.WALLPAPER_STUDIO, FailureDiagnostics.Stage.PREPARE,
+                FailureDiagnostics.Outcome.SKIPPED, FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE, emptySet()))
             message = getString(R.string.ai_rear_virtual_required)
             return
         }
@@ -709,8 +811,20 @@ internal class AiRearWallpaperEditor(
                 val acknowledged = launched && withTimeoutOrNull(8_000L) {
                     standby.first { it == RearWallpaperStandby.Readiness.PREPARED }
                 } != null
-                if (!acknowledged && standby.value != RearWallpaperStandby.Readiness.PREPARED)
+                if (acknowledged) {
+                    FailureDiagnostics.record(applicationContext, FailureDiagnostics.Record(operationId,
+                        System.currentTimeMillis(), FailureDiagnostics.Feature.WALLPAPER,
+                        FailureDiagnostics.Entry.WALLPAPER_STUDIO, FailureDiagnostics.Stage.PREPARE,
+                        FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN, emptySet()))
+                } else if (standby.value != RearWallpaperStandby.Readiness.PREPARED) {
+                    FailureDiagnostics.record(applicationContext, FailureDiagnostics.Record(operationId,
+                        System.currentTimeMillis(), FailureDiagnostics.Feature.WALLPAPER,
+                        FailureDiagnostics.Entry.WALLPAPER_STUDIO, FailureDiagnostics.Stage.PREPARE,
+                        if (launched) FailureDiagnostics.Outcome.UNCONFIRMED else FailureDiagnostics.Outcome.FAILED,
+                        if (launched) FailureDiagnostics.Reason.TIMEOUT else FailureDiagnostics.Reason.UNKNOWN,
+                        emptySet()))
                     message = getString(R.string.ai_rear_prepare_failed)
+                }
             } finally {
                 preparing = false
             }
