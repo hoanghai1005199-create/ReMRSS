@@ -24,7 +24,10 @@ internal object FailureDiagnostics {
     enum class Reason {
         UNSUPPORTED_ARCHIVE, PERMISSION_DENIED, SERVICE_DISCONNECTED, CAPABILITY_UNAVAILABLE,
         RESOURCE_BUSY, TIMEOUT, VALIDATION_FAILED, STORAGE_FAILED,
-        POLICY_DISABLED, CAPSULE_ROUTED, CHARGING_DISCONNECTED, DUPLICATE_TRIGGER, UNKNOWN
+        POLICY_DISABLED, CAPSULE_ROUTED, CHARGING_DISCONNECTED, DUPLICATE_TRIGGER,
+        NOTIFICATION_CALLBACK, NOTIFICATION_ONGOING, NOTIFICATION_SELF,
+        NOTIFICATION_NOT_SELECTED, NOTIFICATION_DND, NOTIFICATION_NOT_COVERED,
+        NOTIFICATION_AUTOGROUP, NOTIFICATION_DISPLAY_FAILED, NOTIFICATION_PROCESSING_FAILED, UNKNOWN
     }
     enum class Evidence {
         SOURCE_NOT_WRITTEN, BACKUP_CONFIRMED, WRITE_CONFIRMED, READ_BACK_CONFIRMED,
@@ -120,7 +123,12 @@ internal object FailureDiagnostics {
     }
 
     /** Aggregate by a fixed 15-minute bucket, never by caller-supplied text or identifier. */
-    fun aggregate(context: Context, feature: Feature, entry: Entry, reason: Reason, timestampMs: Long = System.currentTimeMillis()) {
+    fun aggregate(context: Context, feature: Feature, entry: Entry, reason: Reason, timestampMs: Long = System.currentTimeMillis()) =
+        aggregate(context, feature, entry, reason, timestampMs, 1)
+
+    /** Add a bounded anonymous callback count in one ledger write. */
+    fun aggregate(context: Context, feature: Feature, entry: Entry, reason: Reason, timestampMs: Long, increment: Int) {
+        if (increment <= 0) return
         synchronized(storeLock) { runCatching {
             val now = System.currentTimeMillis()
             if (!inWindow(timestampMs, now)) return
@@ -134,11 +142,11 @@ internal object FailureDiagnostics {
                 it.feature == feature && it.entry == entry && it.reason == reason &&
                     it.bucketStartMs == bucket && it.appVersion == BuildConfig.VERSION_NAME
             }
-            if (index < 0) keptAggregates += AggregateRecord(feature, entry, reason, bucket, timestampMs, timestampMs, 1)
+            if (index < 0) keptAggregates += AggregateRecord(feature, entry, reason, bucket, timestampMs, timestampMs, increment)
             else keptAggregates[index] = keptAggregates[index].let {
                 it.copy(windowStartMs = minOf(it.windowStartMs, timestampMs),
                     windowEndMs = maxOf(it.windowEndMs, timestampMs),
-                    count = (it.count + 1).coerceAtMost(Int.MAX_VALUE))
+                    count = (it.count.toLong() + increment).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
             }
             write(file, Ledger(keptRecords, keptAggregates, existing.evicted + expired))
         } }

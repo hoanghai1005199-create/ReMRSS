@@ -64,6 +64,14 @@ public class NotificationService extends NotificationListenerService {
     private volatile ITaskService taskService; // 自己的TaskService实例
     private SharedPreferences prefs;
     private final java.util.concurrent.ExecutorService animationWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.ScheduledExecutorService notificationDiagnosticsWorker =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+    private final java.util.concurrent.ConcurrentHashMap<FailureDiagnostics.Reason, java.util.concurrent.atomic.AtomicInteger>
+            notificationDiagnosticCounts = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<Long, String> notificationDiagnosticOperations =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicBoolean notificationDiagnosticsScheduled =
+            new java.util.concurrent.atomic.AtomicBoolean();
     private PowerManager.WakeLock wakeLock;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private static final class OwnedNotificationRender {
@@ -102,6 +110,7 @@ public class NotificationService extends NotificationListenerService {
     private volatile String activeOrdinaryNotificationTitle;
     private volatile String activeOrdinaryNotificationText;
     private volatile long activeOrdinaryNotificationWhen;
+    private volatile String notificationListenerOperationId;
     private final OrdinaryNotificationChargeReturn.Lease ordinaryChargeLease =
             new OrdinaryNotificationChargeReturn.Lease();
     private final java.util.concurrent.ConcurrentHashMap<Long, OwnedNotificationRender> ownedNotificationRenders =
@@ -609,15 +618,40 @@ public class NotificationService extends NotificationListenerService {
         }
     }
     
+    /** Coalesce high-frequency filter callbacks before touching the persistent ledger. */
+    private void queueNotificationDiagnostic(FailureDiagnostics.Reason reason) {
+        notificationDiagnosticCounts.computeIfAbsent(reason, ignored -> new java.util.concurrent.atomic.AtomicInteger())
+                .updateAndGet(count -> count == Integer.MAX_VALUE ? count : count + 1);
+    }
+
+    private void queueNotificationRecord(FailureDiagnostics.Record record) {
+        try {
+            notificationDiagnosticsWorker.execute(() -> FailureDiagnostics.INSTANCE.record(this, record));
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // Diagnostics must not alter notification handling when the service is shutting down.
+        }
+    }
+
+    void flushNotificationDiagnostics() {
+        for (java.util.Map.Entry<FailureDiagnostics.Reason, java.util.concurrent.atomic.AtomicInteger> entry
+                : notificationDiagnosticCounts.entrySet()) {
+            int count = entry.getValue().getAndSet(0);
+            if (count > 0) FailureDiagnostics.INSTANCE.aggregate(this, FailureDiagnostics.Feature.NOTIFICATION,
+                    FailureDiagnostics.Entry.BACKGROUND, entry.getKey(), System.currentTimeMillis(), count);
+        }
+    }
+
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         super.onNotificationPosted(sbn);
+        queueNotificationDiagnostic(FailureDiagnostics.Reason.NOTIFICATION_CALLBACK);
         
         // V2.4: 每次收到通知时重新加载开关状态
         loadNotificationServiceSettings();
         
         // V2.4: 如果通知服务开关关闭，不处理通知
         if (!serviceEnabled) {
+            queueNotificationDiagnostic(FailureDiagnostics.Reason.POLICY_DISABLED);
             Log.d(TAG, "⏸️ 通知服务已禁用，忽略通知");
             return;
         }
@@ -630,12 +664,14 @@ public class NotificationService extends NotificationListenerService {
             
             // 忽略常驻通知
             if ((notification.flags & Notification.FLAG_ONGOING_EVENT) != 0) {
+                queueNotificationDiagnostic(FailureDiagnostics.Reason.NOTIFICATION_ONGOING);
                 Log.d(TAG, "⏭️ 忽略常驻通知: " + packageName);
                 return;
             }
             
             // 忽略自己的通知
             if (packageName.equals(getPackageName())) {
+                queueNotificationDiagnostic(FailureDiagnostics.Reason.NOTIFICATION_SELF);
                 Log.d(TAG, "⏭️ 忽略自己的通知");
                 return;
             }
@@ -645,6 +681,7 @@ public class NotificationService extends NotificationListenerService {
             
             // 检查服务是否启用
             if (!serviceEnabled) {
+                queueNotificationDiagnostic(FailureDiagnostics.Reason.POLICY_DISABLED);
                 Log.d(TAG, "⏭️ 通知服务未启用，跳过");
                 return;
             }
@@ -654,6 +691,7 @@ public class NotificationService extends NotificationListenerService {
                 try {
                     android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
                     if (nm != null && nm.getCurrentInterruptionFilter() != android.app.NotificationManager.INTERRUPTION_FILTER_ALL) {
+                        queueNotificationDiagnostic(FailureDiagnostics.Reason.NOTIFICATION_DND);
                         Log.d(TAG, "⏭️ 系统勿扰模式已开启，跳过通知动画");
                         return;
                     }
@@ -665,6 +703,7 @@ public class NotificationService extends NotificationListenerService {
             // 检查是否仅倒扣手机时通知（检测主屏接近传感器）
             if (onlyWhenLocked) {
                 if (!isMainScreenCovered) {
+                    queueNotificationDiagnostic(FailureDiagnostics.Reason.NOTIFICATION_NOT_COVERED);
                     Log.d(TAG, "⏭️ 主屏未被遮盖，仅倒扣手机通知模式已开启，跳过");
                     return;
                 }
@@ -675,11 +714,13 @@ public class NotificationService extends NotificationListenerService {
             
             // 检查是否在选中列表中
             if (!selectedApps.contains(packageName)) {
+                queueNotificationDiagnostic(FailureDiagnostics.Reason.NOTIFICATION_NOT_SELECTED);
                 Log.d(TAG, "⏭️ 应用不在选中列表中: " + packageName);
                 return;
             }
 
             if ((notification.flags & FLAG_AUTOGROUP_SUMMARY) != 0) {
+                queueNotificationDiagnostic(FailureDiagnostics.Reason.NOTIFICATION_AUTOGROUP);
                 Log.d(TAG, "⏭️ 忽略系统自动分组汇总通知");
                 return;
             }
@@ -707,6 +748,7 @@ public class NotificationService extends NotificationListenerService {
             showNotificationOnRearScreen(packageName, title, text, when, sbn.getKey(), sbn.getPostTime());
             
         } catch (Exception e) {
+            queueNotificationDiagnostic(FailureDiagnostics.Reason.NOTIFICATION_PROCESSING_FAILED);
             Log.e(TAG, "❌ 处理通知时出错", e);
         }
     }
@@ -810,6 +852,21 @@ public class NotificationService extends NotificationListenerService {
             Log.i(TAG, "owned_activity_refresh session=" + sessionId + " display=" + displayId + " result=worker_unavailable");
         }
         render.listener.onDisplayed();
+    }
+
+    /** A visible draw is the confirmation boundary for ordinary listener notifications. */
+    public static void ordinaryNotificationDisplayed(long sessionId) {
+        NotificationService service = instance;
+        if (service == null || !RearAnimationManager.isCurrent(
+                RearAnimationManager.AnimationType.NOTIFICATION, sessionId)) return;
+        String operationId = service.notificationDiagnosticOperations.remove(sessionId);
+        if (operationId == null) return;
+        service.queueNotificationRecord(new FailureDiagnostics.Record(operationId,
+                System.currentTimeMillis(), FailureDiagnostics.Feature.NOTIFICATION,
+                FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Stage.RENDER,
+                FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN,
+                java.util.Collections.singleton(FailureDiagnostics.Evidence.CONTENT_DRAW_TRAVERSAL_OBSERVED),
+                BuildConfig.VERSION_NAME));
     }
 
     public static boolean isOwnedNotificationRenderCurrent(long sessionId) {
@@ -980,8 +1037,22 @@ public class NotificationService extends NotificationListenerService {
         // The existing host can present a passive capsule without changing display or input ownership.
         if (!RearAnimationManager.isAnimationPlaying() && RearCastNotification.offer(packageName, title, text,
                 android.os.SystemClock.elapsedRealtime(), prefs.getInt("notification_duration", 10),
-                prefs.getBoolean("notification_dark_mode", false), notificationKey, postTime)) return;
+                prefs.getBoolean("notification_dark_mode", false), notificationKey, postTime)) {
+            queueNotificationRecord(new FailureDiagnostics.Record(java.util.UUID.randomUUID().toString(),
+                    System.currentTimeMillis(), FailureDiagnostics.Feature.NOTIFICATION,
+                    FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Stage.START,
+                    FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.CAPSULE_ROUTED,
+                    java.util.Collections.emptySet(), BuildConfig.VERSION_NAME));
+            return;
+        }
         RearAnimationManager.Session session = RearAnimationManager.beginAnimation(RearAnimationManager.AnimationType.NOTIFICATION);
+        String operationId = java.util.UUID.randomUUID().toString();
+        notificationDiagnosticOperations.put(session.id, operationId);
+        queueNotificationRecord(new FailureDiagnostics.Record(operationId,
+                System.currentTimeMillis(), FailureDiagnostics.Feature.NOTIFICATION,
+                FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Stage.START,
+                FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN,
+                java.util.Collections.emptySet(), BuildConfig.VERSION_NAME));
         registerOrdinaryNotificationSession(session);
         activeOrdinaryNotificationKey = notificationKey;
         activeOrdinaryNotificationPostTime = postTime;
@@ -1063,6 +1134,7 @@ public class NotificationService extends NotificationListenerService {
     }
 
     private void restoreOrdinaryNotificationSession(RearAnimationManager.Session session) {
+        notificationDiagnosticOperations.remove(session.id);
         if (RearAnimationManager.shouldResumeChargingAnimation()) {
             RearAnimationManager.clearChargingAlwaysOnFlag();
             sendBroadcast(new Intent(BuildConfig.APPLICATION_ID + ".RESUME_CHARGING_ANIMATION").setPackage(getPackageName()));
@@ -1121,13 +1193,29 @@ public class NotificationService extends NotificationListenerService {
                 throw new IllegalStateException("Notification is not foreground on rear display");
             }
             Log.i(TAG, "launch_verified display_id=" + RearDisplay.requireId() + " session=" + session.id);
+            recordNotificationRender(session.id, FailureDiagnostics.Outcome.UNCONFIRMED,
+                    FailureDiagnostics.Reason.UNKNOWN);
         } catch (Exception error) {
             Log.e(TAG, "launch_failed session=" + session.id, error);
+            recordNotificationRender(session.id, FailureDiagnostics.Outcome.FAILED,
+                    FailureDiagnostics.Reason.NOTIFICATION_DISPLAY_FAILED);
             ORDINARY_SESSION_FINALIZER.requestFinish(session.id);
         } finally {
             releaseWakeLock();
             ORDINARY_SESSION_FINALIZER.launchFinished(session.id);
         }
+    }
+
+    private void recordNotificationRender(long sessionId, FailureDiagnostics.Outcome outcome,
+                                          FailureDiagnostics.Reason reason) {
+        String operationId = notificationDiagnosticOperations.get(sessionId);
+        if (operationId == null) return;
+        queueNotificationRecord(new FailureDiagnostics.Record(operationId,
+                System.currentTimeMillis(), FailureDiagnostics.Feature.NOTIFICATION,
+                FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Stage.RENDER, outcome, reason,
+                java.util.Collections.emptySet(), BuildConfig.VERSION_NAME));
+        if (outcome != FailureDiagnostics.Outcome.UNCONFIRMED)
+            notificationDiagnosticOperations.remove(sessionId, operationId);
     }
 
     private boolean isPrimaryKeyguardLocked() {
@@ -1363,17 +1451,37 @@ public class NotificationService extends NotificationListenerService {
         super.onListenerConnected();
         Log.d(TAG, "🔗 NotificationListener connected");
         loadSettings();
+        if (notificationDiagnosticsScheduled.compareAndSet(false, true))
+            notificationDiagnosticsWorker.scheduleAtFixedRate(this::flushNotificationDiagnostics, 1, 1,
+                    java.util.concurrent.TimeUnit.MINUTES);
+        notificationListenerOperationId = java.util.UUID.randomUUID().toString();
+        queueNotificationRecord(new FailureDiagnostics.Record(notificationListenerOperationId,
+                System.currentTimeMillis(), FailureDiagnostics.Feature.NOTIFICATION,
+                FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Stage.LISTENING,
+                FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN,
+                java.util.Collections.emptySet(), BuildConfig.VERSION_NAME));
         Log.d(TAG, "✓ 通知监听器已就绪");
     }
     
     @Override public void onListenerDisconnected() {
         super.onListenerDisconnected();
+        flushNotificationDiagnostics();
+        String operationId = notificationListenerOperationId;
+        if (operationId != null) queueNotificationRecord(new FailureDiagnostics.Record(operationId,
+                System.currentTimeMillis(), FailureDiagnostics.Feature.NOTIFICATION,
+                FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Stage.LISTENING,
+                FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.SERVICE_DISCONNECTED,
+                java.util.Collections.emptySet(), BuildConfig.VERSION_NAME));
+        notificationListenerOperationId = null;
         closeNotificationDisplaysForServiceOff();
     }
 
     @Override
     public void onDestroy() {
         closeOwnedDisplaysOnDestroy();
+        try { notificationDiagnosticsWorker.execute(this::flushNotificationDiagnostics); }
+        catch (java.util.concurrent.RejectedExecutionException ignored) { }
+        notificationDiagnosticsWorker.shutdown();
         taskServiceReleased = true;
         animationWorker.shutdown();
         super.onDestroy();
