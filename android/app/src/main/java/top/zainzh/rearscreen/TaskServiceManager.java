@@ -13,10 +13,10 @@ import android.util.Log;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
-import java.util.UUID;
 import org.json.JSONObject;
 import top.zainzh.rearscreen.platform.RearCapabilityCore;
 
@@ -125,6 +125,12 @@ public final class TaskServiceManager {
         IBinder connected = INSTANCE.binder;
         return candidateBinder != null && candidateBinder == connected
                 && candidateBinder.isBinderAlive() && INSTANCE.state == PrivilegeBackend.State.READY;
+    }
+
+    /** The transport observed by the current binding, not the persisted backend preference. */
+    static FailureDiagnostics.PrivilegeBackend connectedBackend(ITaskService candidate) {
+        if (!isConnectedServiceCurrent(candidate)) return null;
+        return INSTANCE.transportKind();
     }
 
     static PrivilegeBackend.State state(Context context) {
@@ -356,7 +362,7 @@ public final class TaskServiceManager {
         handler.removeCallbacks(bindTimeout);
         lastConnectionEvent = "ready generation=" + attempt;
         recordConnection(FailureDiagnostics.Stage.SERVICE_READY, FailureDiagnostics.Outcome.COMPLETED,
-                FailureDiagnostics.Reason.UNKNOWN, backendKind());
+                FailureDiagnostics.Reason.UNKNOWN, connectedBackend(ITaskService.Stub.asInterface(service)));
         connectionOperationId = null;
         Log.i(TAG, "bind_ready generation=" + attempt + " elapsed_ms="
                 + (SystemClock.elapsedRealtime() - bindStartedAt) + " owners=" + consumers.size());
@@ -382,7 +388,7 @@ public final class TaskServiceManager {
                         : FailureDiagnostics.Reason.BIND_FAILED;
             recordConnection(wasConnected ? FailureDiagnostics.Stage.SERVICE_DISCONNECTED : FailureDiagnostics.Stage.CONNECTING,
                     FailureDiagnostics.Outcome.FAILED,
-                    diagnosticReason, wasConnected ? backendKind() : null);
+                    diagnosticReason, wasConnected ? transportKind() : null);
             connectionOperationId = null;
         }
         Log.w(TAG, "disconnected reason=" + reason + " owners=" + consumers.size());
@@ -403,6 +409,12 @@ public final class TaskServiceManager {
     private FailureDiagnostics.PrivilegeBackend backendKind() {
         return mode == PrivilegeMode.ROOT ? FailureDiagnostics.PrivilegeBackend.ROOT
                 : FailureDiagnostics.PrivilegeBackend.SHIZUKU;
+    }
+
+    private FailureDiagnostics.PrivilegeBackend transportKind() {
+        if (backend instanceof RootBackend) return FailureDiagnostics.PrivilegeBackend.ROOT;
+        if (backend instanceof ShizukuBackend) return FailureDiagnostics.PrivilegeBackend.SHIZUKU;
+        return null;
     }
 
     private void recordConnection(FailureDiagnostics.Stage stage, FailureDiagnostics.Outcome outcome,

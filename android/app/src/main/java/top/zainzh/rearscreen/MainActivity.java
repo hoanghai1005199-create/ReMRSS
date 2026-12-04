@@ -377,8 +377,9 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                                 .put("connection", TaskServiceManager.diagnostics()).put("taskServiceReady", isTaskServiceReady());
                         String selectedBackend = PrivilegeMode.read(this).name().toLowerCase(java.util.Locale.ROOT);
                         report.put("selectedBackend", selectedBackend);
-                        if (taskService != null && TaskServiceManager.isConnectedServiceCurrent(taskService))
-                            report.put("actualBackend", selectedBackend);
+                        FailureDiagnostics.PrivilegeBackend actualBackend = TaskServiceManager.connectedBackend(taskService);
+                        if (actualBackend != null)
+                            report.put("actualBackend", actualBackend.name().toLowerCase(java.util.Locale.ROOT));
                         else report.put("actualBackendAvailable", false);
                         if (taskService != null) {
                             try {

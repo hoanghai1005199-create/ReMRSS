@@ -202,6 +202,41 @@ class CompatibilityDiagnosticsComposeTest {
         val copy = compose.activity.getString(R.string.compat_copy)
         compose.waitUntil(15_000) { compose.onAllNodesWithText(copy).fetchSemanticsNodes().isNotEmpty() }
     }
+
+    private fun requestShizukuUnavailableEvidence(): JSONObject {
+        val switched = java.util.concurrent.CountDownLatch(1)
+        val switchError = java.util.concurrent.atomic.AtomicReference<String>()
+        TaskServiceManager.switchMode(compose.activity, PrivilegeMode.SHIZUKU) { error ->
+            switchError.set(error)
+            switched.countDown()
+        }
+        assertTrue("TaskService backend switch did not finish", switched.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        assertNull(switchError.get())
+
+        val startedAt = System.currentTimeMillis()
+        TaskServiceManager.requestConnection(compose.activity)
+        compose.waitUntil(10_000) {
+            val records = FailureDiagnostics.report(compose.activity).getJSONArray("records")
+            (0 until records.length()).any { index ->
+                val record = records.getJSONObject(index)
+                record.optLong("timestampMs") >= startedAt
+                    && record.optString("feature") == "privilege"
+                    && record.optString("selectedBackend") == "shizuku"
+                    && record.optString("outcome") in setOf("failed", "rejected")
+            }
+        }
+        val records = FailureDiagnostics.report(compose.activity).getJSONArray("records")
+        return (0 until records.length()).map(records::getJSONObject).first { record ->
+            record.optLong("timestampMs") >= startedAt
+                && record.optString("feature") == "privilege"
+                && record.optString("selectedBackend") == "shizuku"
+                && record.optString("outcome") in setOf("failed", "rejected")
+        }.also { record ->
+            assertTrue(record.getString("reason") in setOf("authorization_required", "backend_unavailable"))
+            assertFalse(record.has("actualBackend"))
+        }
+    }
+
     @Test fun reportSurvivesRecreationAndCanBeCopiedWithoutShizuku() {
         val operationId = "00000000-0000-0000-0000-000000000003"
         rejectUnsupportedCarrier(operationId)
@@ -246,11 +281,8 @@ class CompatibilityDiagnosticsComposeTest {
         // report is still obtained only through the existing share UI and FileProvider URI.
         val operationId = "00000000-0000-0000-0000-000000000001"
         rejectUnsupportedCarrier(operationId)
-        val privilegeOperation = "00000000-0000-0000-0000-000000000007"
-        FailureDiagnostics.recordPrivilegeConnection(compose.activity, privilegeOperation,
-            FailureDiagnostics.Stage.SERVICE_READY, FailureDiagnostics.Outcome.COMPLETED,
-            FailureDiagnostics.Reason.UNKNOWN, FailureDiagnostics.PrivilegeBackend.SHIZUKU,
-            FailureDiagnostics.PrivilegeBackend.SHIZUKU)
+        val privilegeFailure = requestShizukuUnavailableEvidence()
+        val privilegeOperation = privilegeFailure.getString("operationId")
         openReport()
         compose.onNodeWithText(compose.activity.getString(R.string.compat_share)).assertIsDisplayed().performClick()
         compose.waitUntil(5_000) { java.io.File(compose.activity.cacheDir, "diagnostics/Yingqiao-compatibility.json").exists() }
@@ -273,7 +305,8 @@ class CompatibilityDiagnosticsComposeTest {
             .first { it.getString("operationId") == privilegeOperation }
         assertEquals("privilege", privilege.getString("feature"))
         assertEquals("shizuku", privilege.getString("selectedBackend"))
-        assertEquals("shizuku", privilege.getString("actualBackend"))
+        assertEquals(privilegeFailure.getString("reason"), privilege.getString("reason"))
+        assertFalse(privilege.has("actualBackend"))
         assertFalse(file.readText().contains("/storage/emulated/0/Android/data"))
         val uri = androidx.core.content.FileProvider.getUriForFile(compose.activity, "${BuildConfig.APPLICATION_ID}.updates", file)
         compose.activity.contentResolver.openInputStream(uri).use { input ->
