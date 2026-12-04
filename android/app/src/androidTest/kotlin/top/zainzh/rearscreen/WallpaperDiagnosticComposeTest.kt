@@ -47,12 +47,14 @@ class WallpaperDiagnosticComposeTest {
         createSlot(themeManagerRoot, lostReplySlot, initial)
         createSlot(themeManagerRoot, conflictSlot, initial)
         val service = FakeWallpaperService(files)
-        val viewport = AiRearWallpaperArchive.Viewport(976, 596, 0, 0, 0, 0)
-        val grid = AiRearGrid().bind(0, "example.app/example.app.MainActivity")
+        val viewport = AiRearWallpaperArchive.Viewport(976, 596, 296, 12, 0, 10)
+        val component = "example.app/example.app.MainActivity"
+        val grid = AiRearGrid().bind(0, component)
+        val appBadges = mapOf(component to AiRearWallpaperArchive.Badge("Example app", byteArrayOf(1)))
         val activation = AiRearWallpaperArchive.Activation(BuildConfig.APPLICATION_ID,
             AiRearWallpaperActivationActivity::class.java.name, "0123456789abcdef0123456789abcdef")
         val renderer = AiRearWallpaperJournal.Renderer { original, destination ->
-            AiRearWallpaperArchive.write(original, destination, viewport, grid, emptyMap(),
+            AiRearWallpaperArchive.write(original, destination, viewport, grid, appBadges,
                 AiRearWallpaperArchive.Badge("All"), null, activation)
         }
 
@@ -85,10 +87,11 @@ class WallpaperDiagnosticComposeTest {
         }
         assertTrue(lostConnection.writeRequested)
         assertFalse("the lost reply cannot be upgraded to a confirmed write", lostConnection.writeConfirmed)
-        assertEquals(AiRearWallpaperJournal.State.APPLIED, lostJournal.state())
         FailureDiagnostics.recordWallpaperTransaction(compose.activity.applicationContext, lostOperation,
             FailureDiagnostics.Entry.WALLPAPER_STUDIO, restoring = false, connection = lostConnection,
             succeeded = false, readBackConfirmed = false)
+        assertEquals("diagnostic recording must not promote the lost reply to confirmed",
+            AiRearWallpaperJournal.State.APPLIED, lostJournal.state())
 
         openReport()
         compose.onNodeWithText(compose.activity.getString(R.string.compat_share)).assertIsDisplayed().performClick()
@@ -146,7 +149,7 @@ class WallpaperDiagnosticComposeTest {
     private fun archive(label: String): ByteArray = ByteArrayOutputStream().also { bytes ->
         ZipOutputStream(bytes).use { zip ->
             zip.putNextEntry(ZipEntry("manifest.xml"))
-            zip.write("<Widget version=\"2\" useVariableUpdater=\"DateTime.Minute\"><Video src=\"assets/ai/ai.mp4\"/></Widget>".toByteArray())
+            zip.write("<Widget version=\"2\" screenWidth=\"1080\" useVariableUpdater=\"DateTime.Minute\"><Var name=\"aiOriginal\" expression=\"1\"/><Video x=\"0\" src=\"assets/ai/ai.mp4\"/></Widget>".toByteArray())
             zip.closeEntry()
             zip.putNextEntry(ZipEntry("var_config.xml"))
             zip.write("<WidgetConfig/>".toByteArray())
