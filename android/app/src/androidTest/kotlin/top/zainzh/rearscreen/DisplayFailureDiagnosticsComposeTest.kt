@@ -35,7 +35,7 @@ class DisplayFailureDiagnosticsComposeTest {
                 "asBinder" -> binder
                 "setRearDpi" -> {
                     val requested = args!![0] as Int
-                    if (requested != 440) currentDpi = requested
+                    if (requested == 420) currentDpi = requested
                     requested != 440
                 }
                 "getCurrentRearDpi" -> currentDpi
