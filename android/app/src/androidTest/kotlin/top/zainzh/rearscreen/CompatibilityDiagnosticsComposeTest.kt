@@ -191,9 +191,7 @@ class CompatibilityDiagnosticsComposeTest {
         candidate.delete()
     }
     private fun openReport() {
-        DiagnosticsReportUi(
-            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation(), compose.activity,
-        ).openDiagnostics()
+        DiagnosticsReportUi(compose, compose.activity).openDiagnostics()
     }
 
     private fun requestShizukuUnavailableEvidence(): JSONObject {
@@ -277,9 +275,7 @@ class CompatibilityDiagnosticsComposeTest {
         val privilegeFailure = requestShizukuUnavailableEvidence()
         val privilegeOperation = privilegeFailure.getString("operationId")
         openReport()
-        val sharedReport = DiagnosticsReportUi(
-            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation(), compose.activity,
-        ).shareReport()
+        val sharedReport = DiagnosticsReportUi(compose, compose.activity).shareReport()
         assertEquals(BuildConfig.APPLICATION_ID, sharedReport.getString("package"))
         val records = sharedReport.getJSONObject("failureRecords")
         assertEquals(1, records.getInt("schemaVersion"))

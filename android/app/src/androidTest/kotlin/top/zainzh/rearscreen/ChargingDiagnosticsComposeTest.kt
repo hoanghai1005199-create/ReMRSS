@@ -12,7 +12,6 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 
 /** Ticket-specific backend-to-share path; kept independent from the shared compatibility fixture. */
 @RunWith(AndroidJUnit4::class)
@@ -68,17 +67,7 @@ class ChargingDiagnosticsComposeTest {
         val operationId = requireNotNull(newPolicySkipRecord(appContext, previousOperationIds))
             .getString("operationId")
 
-        val diagnosticsLabel = NativeStrings.get(context, "diagnostics")
-        compose.onNodeWithContentDescription(NativeStrings.get(context, "nav_settings")).performClick()
-        compose.onNodeWithTag("settings_list").performScrollToNode(hasText(diagnosticsLabel))
-        compose.onNodeWithText(diagnosticsLabel).performClick()
-        val shareLabel = context.getString(R.string.compat_share)
-        compose.waitUntil(15_000) { compose.onAllNodesWithText(shareLabel).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText(shareLabel).assertIsDisplayed().performClick()
-
-        val reportFile = File(context.cacheDir, "diagnostics/Yingqiao-compatibility.json")
-        compose.waitUntil(5_000) { reportFile.isFile }
-        val report = JSONObject(reportFile.readText())
+        val report = DiagnosticsReportUi(compose, context).openAndShareReport()
         val records = report.getJSONObject("failureRecords").getJSONArray("records")
         val record = (0 until records.length()).map(records::getJSONObject)
             .first { it.getString("operationId") == operationId }
@@ -86,16 +75,9 @@ class ChargingDiagnosticsComposeTest {
         assertEquals("triggered", record.getString("stage"))
         assertEquals("skipped", record.getString("outcome"))
         assertEquals("policy_disabled", record.getString("reason"))
-        val uri = androidx.core.content.FileProvider.getUriForFile(context,
-            "${BuildConfig.APPLICATION_ID}.updates", reportFile)
-        context.contentResolver.openInputStream(uri).use { input ->
-            assertNotNull(input)
-            val shared = JSONObject(input!!.bufferedReader().readText())
-            val sharedRecords = shared.getJSONObject("failureRecords").getJSONArray("records")
-            assertTrue((0 until sharedRecords.length()).map(sharedRecords::getJSONObject)
-                .any { it.getString("operationId") == operationId })
-        }
-        instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK").close()
+        val sharedRecords = report.getJSONObject("failureRecords").getJSONArray("records")
+        assertTrue((0 until sharedRecords.length()).map(sharedRecords::getJSONObject)
+            .any { it.getString("operationId") == operationId })
     }
 
     private class TestChargingService(base: Context) : ChargingService() {
