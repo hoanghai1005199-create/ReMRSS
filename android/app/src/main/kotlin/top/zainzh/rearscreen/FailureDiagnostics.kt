@@ -9,7 +9,7 @@ import java.util.UUID
 /** Typed, host-owned evidence for feature operations. Payload values cannot carry source content. */
 internal object FailureDiagnostics {
     private const val WINDOW_MS = 72L * 60 * 60 * 1000
-    private const val AGGREGATE_WINDOW_MS = 15L * 60 * 1000
+    internal const val AGGREGATE_WINDOW_MS = 15L * 60 * 1000
     private const val MAX_BYTES = 256 * 1024
     private const val FILE_NAME = "feature-diagnostics.json"
     private val storeLock = Any()
@@ -28,6 +28,9 @@ internal object FailureDiagnostics {
         PREVIEW_READ_FAILED, PREVIEW_DECODE_FAILED, BACKUP_INCOMPLETE, RESTORE_CONFLICT,
         POLICY_DISABLED, CAPSULE_ROUTED, CHARGING_DISCONNECTED, DUPLICATE_TRIGGER, UNKNOWN,
         AUTHORIZATION_REQUIRED, BACKEND_UNAVAILABLE, BIND_FAILED, ENCODER_FAILED,
+        NOTIFICATION_CALLBACK, NOTIFICATION_ONGOING, NOTIFICATION_SELF,
+        NOTIFICATION_NOT_SELECTED, NOTIFICATION_DND, NOTIFICATION_NOT_COVERED,
+        NOTIFICATION_AUTOGROUP, NOTIFICATION_DISPLAY_FAILED, NOTIFICATION_PROCESSING_FAILED,
         CAPTURE_FAILED, DECODE_FAILED, SHELL_FAILED
     }
     enum class Evidence {
@@ -208,25 +211,44 @@ internal object FailureDiagnostics {
     }
 
     /** Aggregate by a fixed 15-minute bucket, never by caller-supplied text or identifier. */
-    fun aggregate(context: Context, feature: Feature, entry: Entry, reason: Reason, timestampMs: Long = System.currentTimeMillis()) {
+    fun aggregate(context: Context, feature: Feature, entry: Entry, reason: Reason, timestampMs: Long = System.currentTimeMillis()) =
+        aggregate(context, feature, entry, reason, timestampMs, 1)
+
+    /** Add a bounded anonymous callback count in one ledger write. */
+    fun aggregate(context: Context, feature: Feature, entry: Entry, reason: Reason, timestampMs: Long, increment: Int) =
+        aggregate(context, feature, entry, reason, timestampMs, timestampMs, increment)
+
+    /** Preserve the observed interval while writing a buffered count into its actual 15-minute bucket. */
+    fun aggregate(
+        context: Context,
+        feature: Feature,
+        entry: Entry,
+        reason: Reason,
+        windowStartMs: Long,
+        windowEndMs: Long,
+        increment: Int,
+    ) {
+        if (increment <= 0 || windowStartMs > windowEndMs) return
         synchronized(storeLock) { runCatching {
             val now = System.currentTimeMillis()
-            if (!inWindow(timestampMs, now)) return
+            if (!inWindow(windowStartMs, now) || !inWindow(windowEndMs, now)) return
             val file = File(context.noBackupFilesDir, FILE_NAME)
             val existing = read(file)
             val keptRecords = existing.records.filter { inWindow(it.timestampMs, now) }
             val keptAggregates = existing.aggregates.filter { it.windowStartMs >= now - WINDOW_MS }.toMutableList()
             val expired = existing.records.size - keptRecords.size + existing.aggregates.size - keptAggregates.size
-            val bucket = timestampMs / AGGREGATE_WINDOW_MS * AGGREGATE_WINDOW_MS
+            val bucket = windowStartMs / AGGREGATE_WINDOW_MS * AGGREGATE_WINDOW_MS
+            if (windowEndMs / AGGREGATE_WINDOW_MS * AGGREGATE_WINDOW_MS != bucket) return
             val index = keptAggregates.indexOfFirst {
                 it.feature == feature && it.entry == entry && it.reason == reason &&
                     it.bucketStartMs == bucket && it.appVersion == BuildConfig.VERSION_NAME
             }
-            if (index < 0) keptAggregates += AggregateRecord(feature, entry, reason, bucket, timestampMs, timestampMs, 1)
+            if (index < 0) keptAggregates += AggregateRecord(feature, entry, reason, bucket,
+                windowStartMs, windowEndMs, increment)
             else keptAggregates[index] = keptAggregates[index].let {
-                it.copy(windowStartMs = minOf(it.windowStartMs, timestampMs),
-                    windowEndMs = maxOf(it.windowEndMs, timestampMs),
-                    count = (it.count + 1).coerceAtMost(Int.MAX_VALUE))
+                it.copy(windowStartMs = minOf(it.windowStartMs, windowStartMs),
+                    windowEndMs = maxOf(it.windowEndMs, windowEndMs),
+                    count = (it.count.toLong() + increment).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
             }
             write(file, Ledger(keptRecords, keptAggregates, existing.evicted + expired))
         } }
