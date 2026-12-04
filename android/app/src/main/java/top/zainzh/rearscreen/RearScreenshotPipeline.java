@@ -118,7 +118,7 @@ final class RearScreenshotPipeline {
 
             // If publishing the larger composite fails, also try to retain the smaller original.
             try { saver.save(context, framed, true); }
-            catch (Exception e) {
+            catch (Exception | OutOfMemoryError e) {
                 Log.w("RearScreenshot", "Shell export failed; saving the original", e);
                 return saveOriginalFallback(context, raw, entry, operationId, captured,
                         FailureDiagnostics.Stage.SAVE, FailureDiagnostics.Reason.STORAGE_FAILED,
@@ -138,7 +138,7 @@ final class RearScreenshotPipeline {
                         plus(compositeSaved, FailureDiagnostics.Evidence.ORIGINAL_SAVED));
                 return Result.SHELL_AND_ORIGINAL;
             }
-            catch (Exception e) {
+            catch (Exception | OutOfMemoryError e) {
                 Log.w("RearScreenshot", "Composite saved but original export failed", e);
                 record(context, entry, operationId, FailureDiagnostics.Stage.SAVE,
                         FailureDiagnostics.Outcome.PARTIAL, FailureDiagnostics.Reason.STORAGE_FAILED, compositeSaved);
