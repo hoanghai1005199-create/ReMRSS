@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <activity
+            android:name=".FixtureUpdateActivity"
+            android:exported="false" />
+        <activity
             android:name=".RecordingControlsDiagnosticActivity"
             android:enabled="${uxPhoneValidation}"
             android:exported="true"

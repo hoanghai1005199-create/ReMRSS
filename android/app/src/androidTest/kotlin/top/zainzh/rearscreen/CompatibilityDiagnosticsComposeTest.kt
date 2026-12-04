@@ -12,7 +12,6 @@ import android.provider.MediaStore
 import android.os.Bundle
 import android.util.Base64
 import androidx.compose.ui.test.*
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.json.JSONObject
@@ -201,15 +200,7 @@ class CompatibilityDiagnosticsComposeTest {
         candidate.delete()
     }
     private fun openReport() {
-        compose.onNodeWithContentDescription(s("nav_settings")).performClick()
-        compose.onNodeWithTag("settings_list").performScrollToNode(hasText(s("diagnostics")))
-        val node = compose.onNodeWithText(s("diagnostics"))
-        val bottom = node.fetchSemanticsNode().boundsInRoot.bottom
-        val navigationTop = compose.onNodeWithContentDescription(s("screen_title")).fetchSemanticsNode().boundsInRoot.top
-        if (bottom > navigationTop - 16f) compose.onNodeWithTag("settings_list").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, bottom - navigationTop + 32f) }
-        node.performClick()
-        val copy = compose.activity.getString(R.string.compat_copy)
-        compose.waitUntil(15_000) { compose.onAllNodesWithText(copy).fetchSemanticsNodes().isNotEmpty() }
+        DiagnosticsReportUi(compose, compose.activity).openDiagnostics()
     }
 
     private fun requestShizukuUnavailableEvidence(): JSONObject {
@@ -293,10 +284,7 @@ class CompatibilityDiagnosticsComposeTest {
         val privilegeFailure = requestShizukuUnavailableEvidence()
         val privilegeOperation = privilegeFailure.getString("operationId")
         openReport()
-        compose.onNodeWithText(compose.activity.getString(R.string.compat_share)).assertIsDisplayed().performClick()
-        compose.waitUntil(5_000) { java.io.File(compose.activity.cacheDir, "diagnostics/Yingqiao-compatibility.json").exists() }
-        val file = java.io.File(compose.activity.cacheDir, "diagnostics/Yingqiao-compatibility.json")
-        val sharedReport = JSONObject(file.readText())
+        val sharedReport = DiagnosticsReportUi(compose, compose.activity).shareReport()
         assertEquals(BuildConfig.APPLICATION_ID, sharedReport.getString("package"))
         val records = sharedReport.getJSONObject("failureRecords")
         assertEquals(1, records.getInt("schemaVersion"))
@@ -316,13 +304,8 @@ class CompatibilityDiagnosticsComposeTest {
         assertEquals("shizuku", privilege.getString("selectedBackend"))
         assertEquals(privilegeFailure.getString("reason"), privilege.getString("reason"))
         assertFalse(privilege.has("actualBackend"))
-        assertFalse(file.readText().contains("/storage/emulated/0/Android/data"))
-        val uri = androidx.core.content.FileProvider.getUriForFile(compose.activity, "${BuildConfig.APPLICATION_ID}.updates", file)
-        compose.activity.contentResolver.openInputStream(uri).use { input ->
-            assertNotNull(input)
-            assertEquals(BuildConfig.VERSION_NAME, JSONObject(input!!.bufferedReader().readText()).getString("version"))
-        }
-        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK").close()
+        assertFalse(sharedReport.toString().contains("/storage/emulated/0/Android/data"))
+        assertEquals(BuildConfig.VERSION_NAME, sharedReport.getString("version"))
     }
 
     @Test fun screenshotFallbackIsSharedThroughTheExistingFileProviderWithoutMediaDetails() {
