@@ -606,7 +606,7 @@ public class ScreenRecordService extends Service {
                 ITaskService remote = taskService;
                 if (recordPid > 0 && remote != null && !recordingAlive(remote)) {
                     recordDiagnostic(FailureDiagnostics.Stage.ENCODE, FailureDiagnostics.Outcome.UNCONFIRMED,
-                            FailureDiagnostics.Reason.ENCODER_FAILED);
+                            FailureDiagnostics.Reason.UNKNOWN);
                     completePhase(completeVideo(remote, RecordingPhase.SAVE_FAILED));
                     return;
                 }
