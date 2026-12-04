@@ -1,8 +1,14 @@
 package top.zainzh.rearscreen
 
 import android.content.ClipboardManager
+import android.content.ContentResolver
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import android.os.Bundle
 import android.util.Base64
 import androidx.compose.ui.test.*
@@ -19,6 +25,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.io.OutputStream
+import java.lang.reflect.Proxy
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -314,5 +323,108 @@ class CompatibilityDiagnosticsComposeTest {
             assertEquals(BuildConfig.VERSION_NAME, JSONObject(input!!.bufferedReader().readText()).getString("version"))
         }
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK").close()
+    }
+
+    @Test fun screenshotFallbackIsSharedThroughTheExistingFileProviderWithoutMediaDetails() {
+        val context = compose.activity
+        val ledger = File(context.noBackupFilesDir, "feature-diagnostics.json")
+        val priorLedger = ledger.takeIf { it.isFile }?.readBytes()
+        val source = File.createTempFile("screenshot-business-result-", ".png", context.cacheDir)
+        val image = Bitmap.createBitmap(4, 2, Bitmap.Config.ARGB_8888).apply {
+            setPixel(0, 0, Color.RED)
+            setPixel(1, 0, Color.GREEN)
+            setPixel(2, 0, Color.BLUE)
+            setPixel(3, 0, Color.YELLOW)
+            setPixel(0, 1, Color.CYAN)
+            setPixel(1, 1, Color.MAGENTA)
+            setPixel(2, 1, Color.WHITE)
+            setPixel(3, 1, Color.BLACK)
+        }
+        source.outputStream().use { output ->
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, output))
+        }
+        image.recycle()
+        val mediaBefore = screenshotUris(context)
+        val priorScreenshotIds = (0 until FailureDiagnostics.report(context).getJSONArray("records").length())
+            .map { FailureDiagnostics.report(context).getJSONArray("records").getJSONObject(it).getString("operationId") }
+            .toSet()
+
+        try {
+            val service = Proxy.newProxyInstance(ITaskService::class.java.classLoader,
+                arrayOf(ITaskService::class.java)) { _, method, args ->
+                if (method.name == "captureRearScreenshot") {
+                    val metadata = args!![0] as IntArray
+                    metadata[0] = 0
+                    metadata[1] = 4
+                    metadata[2] = 2
+                    ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
+                } else throw UnsupportedOperationException(method.name)
+            } as ITaskService
+            val result = RearScreenshotPipeline.capture(context, service,
+                RearScreenshotPreferences.Options(true, false, "full", "BK"), FailureDiagnostics.Entry.URI,
+                RearScreenshotPipeline.Progress { },
+                RearScreenshotPipeline.ShellLoader { _, _ -> throw IOException("fixture shell unavailable") })
+            assertEquals(RearScreenshotPipeline.Result.ORIGINAL_FALLBACK, result)
+
+            val report = FailureDiagnostics.report(context).getJSONArray("records")
+            val failure = (0 until report.length()).map(report::getJSONObject)
+                .single { it.getString("feature") == "screenshot" && it.getString("operationId") !in priorScreenshotIds }
+            assertEquals("uri", failure.getString("entry"))
+            assertEquals("shell_prepare", failure.getString("stage"))
+            assertEquals("partial", failure.getString("outcome"))
+            assertEquals("shell_failed", failure.getString("reason"))
+            assertTrue(failure.getJSONArray("evidence").toString().contains("original_saved"))
+            assertFalse(failure.has("image"))
+            assertFalse(failure.has("fileName"))
+            assertFalse(failure.has("uri"))
+            assertFalse(failure.has("path"))
+
+            openReport()
+            val exported = File(context.cacheDir, "diagnostics/Yingqiao-compatibility.json")
+            exported.delete()
+            compose.onNodeWithText(context.getString(R.string.compat_share)).assertIsDisplayed().performClick()
+            compose.waitUntil(5_000) { exported.isFile }
+            val shared = JSONObject(exported.readText())
+            val sharedRecords = shared.getJSONObject("failureRecords").getJSONArray("records")
+            val sharedFailure = (0 until sharedRecords.length()).map(sharedRecords::getJSONObject)
+                .single { it.getString("operationId") == failure.getString("operationId") }
+            assertEquals("partial", sharedFailure.getString("outcome"))
+            assertEquals("shell_failed", sharedFailure.getString("reason"))
+            val sharedText = exported.readText()
+            assertFalse(sharedText.contains("screenshot-business-result-"))
+            assertFalse(sharedText.contains("Pictures/RearDisplay"))
+            val providerUri = androidx.core.content.FileProvider.getUriForFile(context,
+                "${BuildConfig.APPLICATION_ID}.updates", exported)
+            context.contentResolver.openInputStream(providerUri).use { input ->
+                assertNotNull(input)
+                val throughProvider = JSONObject(input!!.bufferedReader().readText())
+                assertEquals("partial", (0 until throughProvider.getJSONObject("failureRecords")
+                    .getJSONArray("records").length()).map {
+                    throughProvider.getJSONObject("failureRecords").getJSONArray("records").getJSONObject(it)
+                }.single { it.getString("operationId") == failure.getString("operationId") }.getString("outcome"))
+            }
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
+                .executeShellCommand("input keyevent KEYCODE_BACK").close()
+        } finally {
+            source.delete()
+            screenshotUris(context).minus(mediaBefore).forEach { context.contentResolver.delete(it, null, null) }
+            if (priorLedger == null) ledger.delete() else ledger.writeBytes(priorLedger)
+        }
+    }
+
+    private fun screenshotUris(context: Context): Set<Uri> {
+        val query = Bundle().apply {
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "owner_package_name=? AND relative_path=?")
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
+                arrayOf(context.packageName, "Pictures/RearDisplay/"))
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+        }
+        val result = mutableSetOf<Uri>()
+        context.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            arrayOf("_id"), query, null)?.use { cursor ->
+            while (cursor.moveToNext()) result += android.content.ContentUris.withAppendedId(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cursor.getLong(0))
+        }
+        return result
     }
 }
