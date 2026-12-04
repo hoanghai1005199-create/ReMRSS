@@ -73,6 +73,7 @@ public class ScreenRecordService extends Service {
     // Finish stop/cleanup before releasing the privileged connection, even if the overlay is gone.
     private final ExecutorService recorder = Executors.newSingleThreadExecutor();
     private String currentVideoPath;
+    private String diagnosticOperationId;
     private int recordPid = -1; // 录屏进程ID
     private Handler wakeupHandler = new Handler(android.os.Looper.getMainLooper());
     private static final long WAKEUP_INTERVAL_MS = 100; // 每100ms唤醒一次背屏
@@ -486,10 +487,17 @@ public class ScreenRecordService extends Service {
     
     private void startRecording() {
         if (taskServiceReleased) return;
+        diagnosticOperationId = java.util.UUID.randomUUID().toString();
+        recordDiagnostic(FailureDiagnostics.Stage.TRIGGERED, FailureDiagnostics.Outcome.UNCONFIRMED,
+                FailureDiagnostics.Reason.UNKNOWN);
+        recordDiagnostic(FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.UNCONFIRMED,
+                FailureDiagnostics.Reason.UNKNOWN);
         String pidFile = null, logFile = null;
         ITaskService remote = null;
         try {
             if (!ensureTaskServiceConnected() || taskServiceReleased) {
+                recordDiagnostic(FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.FAILED,
+                        FailureDiagnostics.Reason.SERVICE_DISCONNECTED);
                 completePhase(RecordingPhase.START_FAILED);
                 return;
             }
@@ -528,10 +536,14 @@ public class ScreenRecordService extends Service {
             if (!recordingAlive(remote)) {
                 String startupLog = remote.executeShellCommandWithResult("cat " + PrivilegedShellArguments.quote(logFile));
                 Log.w(TAG, "Recorder exited during startup: " + startupLog);
+                recordDiagnostic(FailureDiagnostics.Stage.ENCODE, FailureDiagnostics.Outcome.FAILED,
+                        FailureDiagnostics.Reason.ENCODER_FAILED);
                 completePhase(completeVideo(remote, RecordingPhase.START_FAILED));
                 return;
             }
             isRecording = true;
+            recordDiagnostic(FailureDiagnostics.Stage.ENCODE, FailureDiagnostics.Outcome.UNCONFIRMED,
+                    FailureDiagnostics.Reason.UNKNOWN);
             main.post(() -> {
                 if (taskServiceReleased) return;
                 updatePhase(RecordingPhase.RECORDING);
@@ -540,6 +552,8 @@ public class ScreenRecordService extends Service {
             });
         } catch (Exception error) {
             Log.w(TAG, "Could not start rear recording", error);
+            recordDiagnostic(FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.FAILED,
+                    FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE);
             // If the launch got as far as a known PID, keep a stop/retry path on ambiguous readback.
             completePhase(recordPid > 0 ? RecordingPhase.STOP_FAILED : RecordingPhase.START_FAILED);
         } finally {
@@ -560,6 +574,8 @@ public class ScreenRecordService extends Service {
     }
 
     private void requestStop() {
+        recordDiagnostic(FailureDiagnostics.Stage.STOP, FailureDiagnostics.Outcome.UNCONFIRMED,
+                FailureDiagnostics.Reason.UNKNOWN);
         updatePhase(RecordingPhase.SAVING);
         main.removeCallbacks(checkProcess);
         recorder.execute(this::finishRecording);
@@ -572,6 +588,8 @@ public class ScreenRecordService extends Service {
             try {
                 ITaskService remote = taskService;
                 if (recordPid > 0 && remote != null && !recordingAlive(remote)) {
+                    recordDiagnostic(FailureDiagnostics.Stage.ENCODE, FailureDiagnostics.Outcome.UNCONFIRMED,
+                            FailureDiagnostics.Reason.ENCODER_FAILED);
                     completePhase(completeVideo(remote, RecordingPhase.SAVE_FAILED));
                     return;
                 }
@@ -604,11 +622,14 @@ public class ScreenRecordService extends Service {
                         return;
                     }
                 }
+
                 throw new IllegalStateException("Recorder still running after stop");
             }
             completePhase(completeVideo(remote, RecordingPhase.SAVE_FAILED));
         } catch (Exception error) {
             Log.w(TAG, "Could not stop rear recording", error);
+            recordDiagnostic(FailureDiagnostics.Stage.STOP, FailureDiagnostics.Outcome.FAILED,
+                    FailureDiagnostics.Reason.TIMEOUT);
             completePhase(RecordingPhase.STOP_FAILED);
         }
     }
@@ -622,12 +643,25 @@ public class ScreenRecordService extends Service {
                 try {
                     remote.executeShellCommand("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://" + currentVideoPath);
                 } catch (Exception error) { Log.w(TAG, "Saved video could not be indexed", error); }
+                recordDiagnostic(FailureDiagnostics.Stage.SAVE, FailureDiagnostics.Outcome.COMPLETED,
+                        FailureDiagnostics.Reason.UNKNOWN);
                 return RecordingPhase.SAVED;
             }
         } catch (Exception error) {
             Log.w(TAG, "Could not verify saved video", error);
         }
+        recordDiagnostic(FailureDiagnostics.Stage.SAVE, FailureDiagnostics.Outcome.FAILED,
+                FailureDiagnostics.Reason.STORAGE_FAILED);
         return ifUnavailable;
+    }
+
+    private void recordDiagnostic(FailureDiagnostics.Stage stage, FailureDiagnostics.Outcome outcome,
+                                  FailureDiagnostics.Reason reason) {
+        String operationId = diagnosticOperationId;
+        if (operationId == null) return;
+        FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                System.currentTimeMillis(), FailureDiagnostics.Feature.RECORDING,
+                FailureDiagnostics.Entry.TILE, stage, outcome, reason, java.util.Collections.emptySet()));
     }
 
     private void completePhase(RecordingPhase value) {
