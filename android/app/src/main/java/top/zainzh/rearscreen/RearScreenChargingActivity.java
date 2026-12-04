@@ -50,6 +50,9 @@ public class RearScreenChargingActivity extends Activity {
     private boolean resumed;
     private boolean interrupted;
     private boolean exitInProgress;
+    private long renderEvidenceRequestId;
+    private android.view.ViewTreeObserver renderEvidenceObserver;
+    private android.view.ViewTreeObserver.OnDrawListener renderEvidenceListener;
     private int rearTaskId = -1;
     private long requestId;
     private long animationId;
@@ -139,6 +142,7 @@ public class RearScreenChargingActivity extends Activity {
         batteryText.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> alignTextInk());
         status.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> alignTextInk());
         View container = findViewById(R.id.charging_container);
+        watchFirstDrawForRequest(container);
         WindowCompat.getInsetsController(getWindow(), container).hide(WindowInsetsCompat.Type.systemBars());
         ViewCompat.setOnApplyWindowInsetsListener(container, (view, insets) -> {
             applySafeAreaToText(findViewById(R.id.charging_text_group),
@@ -200,9 +204,41 @@ public class RearScreenChargingActivity extends Activity {
             finish();
         } else if (contentInitialized && RearDisplay.isRear(currentDisplayId())) {
             playAnimation();
+            watchFirstDrawForRequest(findViewById(R.id.charging_container));
         } else {
             ensureRearContent();
         }
+    }
+
+    private void watchFirstDrawForRequest(View container) {
+        if (requestId == 0 || requestId == renderEvidenceRequestId) return;
+        if (renderEvidenceObserver != null && renderEvidenceObserver.isAlive()
+                && renderEvidenceListener != null) {
+            renderEvidenceObserver.removeOnDrawListener(renderEvidenceListener);
+        }
+        long observedRequestId = requestId;
+        android.view.ViewTreeObserver observer = container.getViewTreeObserver();
+        android.view.ViewTreeObserver.OnDrawListener listener = new android.view.ViewTreeObserver.OnDrawListener() {
+            private boolean drawPosted;
+
+            @Override public void onDraw() {
+                if (drawPosted) return;
+                drawPosted = true;
+                if (observer.isAlive()) observer.removeOnDrawListener(this);
+                if (renderEvidenceRequestId == observedRequestId) {
+                    renderEvidenceObserver = null;
+                    renderEvidenceListener = null;
+                }
+                container.post(() -> {
+                    if (!isFinishing() && contentInitialized && requestId == observedRequestId)
+                        ChargingService.onContentDrawn(observedRequestId);
+                });
+            }
+        };
+        renderEvidenceRequestId = observedRequestId;
+        renderEvidenceObserver = observer;
+        renderEvidenceListener = listener;
+        observer.addOnDrawListener(listener);
     }
 
     @Override protected void onResume() {

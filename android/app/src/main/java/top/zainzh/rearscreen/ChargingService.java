@@ -31,6 +31,8 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 
+import java.util.Collections;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -47,6 +49,7 @@ public class ChargingService extends Service {
     private volatile boolean destroyed;
     private boolean powerConnected;
     private boolean capsuleConnectionHandled;
+    private boolean chargingDisabledForCurrentConnection;
     private volatile long castChargingToken;
     private volatile ChargingRequest activeRequest;
     private PowerManager.WakeLock wakeLock;
@@ -55,16 +58,21 @@ public class ChargingService extends Service {
 
     private static final class ChargingRequest {
         final long id;
+        final String operationId;
         final RearAnimationManager.Session session;
         final long createdAt = SystemClock.elapsedRealtime();
         final int level;
         final boolean returningFromNotification;
         volatile boolean cancelled;
+        volatile boolean rendered;
+        boolean terminalRecorded; // 主线程状态
         boolean executing; // 主线程状态
         int rearTaskId = -1; // 由启动线程读取并写入
-        ChargingRequest(int level, RearAnimationManager.Session session, boolean returningFromNotification) {
+        ChargingRequest(int level, RearAnimationManager.Session session, boolean returningFromNotification,
+                String operationId) {
             this.level = level; this.session = session; this.id = session.id;
             this.returningFromNotification = returningFromNotification;
+            this.operationId = operationId;
         }
     }
 
@@ -92,13 +100,28 @@ public class ChargingService extends Service {
         if (request != null && request.id == id) {
             request.cancelled = true;
             service.stopWakeupLoop();
+            service.recordTerminal(request, request.rendered
+                    ? FailureDiagnostics.Outcome.COMPLETED : FailureDiagnostics.Outcome.UNCONFIRMED,
+                    FailureDiagnostics.Reason.UNKNOWN);
         }
         return true;
     }
 
+    /** Confirms the Activity's first drawing traversal, not physical-panel scan-out. */
+    static void onContentDrawn(long id) {
+        ChargingService service = instance;
+        ChargingRequest request = service != null ? service.activeRequest : null;
+        if (request == null || request.id != id || request.terminalRecorded || !service.isCurrent(request)) return;
+        request.rendered = true;
+        service.recordCharging(request.operationId, FailureDiagnostics.Stage.RENDER,
+                FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN,
+                Collections.singleton(FailureDiagnostics.Evidence.CONTENT_DRAW_TRAVERSAL_OBSERVED));
+    }
+
     static void cancelForNotification() {
         ChargingService service = instance;
-        if (service != null) service.cancelRequest();
+        if (service != null) service.cancelRequest(FailureDiagnostics.Outcome.UNCONFIRMED,
+                FailureDiagnostics.Reason.RESOURCE_BUSY);
     }
 
     private final ServiceConnection taskServiceConnection = new ServiceConnection() {
@@ -113,12 +136,16 @@ public class ChargingService extends Service {
     private final BroadcastReceiver settingsReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (!prefs.getBoolean("charging_animation_enabled", true)) {
+                if (powerConnected) chargingDisabledForCurrentConnection = true;
                 clearCastChargingCapsule();
-                cancelRequest();
+                cancelRequest(FailureDiagnostics.Outcome.SKIPPED, FailureDiagnostics.Reason.POLICY_DISABLED);
                 finishChargingAnimation(activeRequest != null ? activeRequest.id : 0);
-            } else if (activeRequest != null && isCurrent(activeRequest)) {
-                // 常亮开关只决定页面是否自动结束，播放期间都需要短时维持背屏。
-                startWakeupLoop();
+            } else {
+                chargingDisabledForCurrentConnection = false;
+                if (activeRequest != null && isCurrent(activeRequest)) {
+                    // 常亮开关只决定页面是否自动结束，播放期间都需要短时维持背屏。
+                    startWakeupLoop();
+                }
             }
         }
     };
@@ -140,14 +167,21 @@ public class ChargingService extends Service {
         @Override public void onReceive(Context context, Intent intent) {
             if (Intent.ACTION_POWER_CONNECTED.equals(intent.getAction())) {
                 // 忽略同一次连接的重复广播，真正拔线后立即允许重新插入。
-                if (powerConnected && (capsuleConnectionHandled || (activeRequest != null && isCurrent(activeRequest)))) return;
+                if (powerConnected && (capsuleConnectionHandled
+                        || (activeRequest != null && isCurrent(activeRequest)))) {
+                    aggregateCharging(capsuleConnectionHandled
+                            ? FailureDiagnostics.Reason.CAPSULE_ROUTED : FailureDiagnostics.Reason.DUPLICATE_TRIGGER);
+                    return;
+                }
+                if (!powerConnected) chargingDisabledForCurrentConnection = false;
                 powerConnected = true;
                 requestChargingAnimation();
             } else if (Intent.ACTION_POWER_DISCONNECTED.equals(intent.getAction())) {
                 powerConnected = false;
                 capsuleConnectionHandled = false;
+                chargingDisabledForCurrentConnection = false;
                 clearCastChargingCapsule();
-                cancelRequest();
+                cancelRequest(FailureDiagnostics.Outcome.SKIPPED, FailureDiagnostics.Reason.CHARGING_DISCONNECTED);
                 RearAnimationManager.clearChargingAlwaysOnFlag();
                 finishChargingAnimation(activeRequest != null ? activeRequest.id : 0);
             }
@@ -163,6 +197,8 @@ public class ChargingService extends Service {
         powerFilter.addAction(Intent.ACTION_POWER_CONNECTED);
         powerFilter.addAction(Intent.ACTION_POWER_DISCONNECTED);
         registerReceiver(batteryReceiver, powerFilter);
+        recordCharging(UUID.randomUUID().toString(), FailureDiagnostics.Stage.LISTENING,
+                FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN);
         androidx.core.content.ContextCompat.registerReceiver(this, settingsReceiver,
                 new IntentFilter(BuildConfig.APPLICATION_ID + ".RELOAD_CHARGING_SETTINGS"),
                 androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
@@ -186,14 +222,30 @@ public class ChargingService extends Service {
     private void requestChargingAnimation() { requestChargingAnimation(false); }
 
     private void requestChargingAnimation(boolean returningFromNotification) {
-        if (destroyed || !prefs.getBoolean("charging_animation_enabled", true)) return;
-        if (tryCastCapsule()) return;
-        cancelRequest();
+        if (destroyed) return;
+        String operationId = UUID.randomUUID().toString();
+        if (!prefs.getBoolean("charging_animation_enabled", true)) {
+            if (powerConnected && chargingDisabledForCurrentConnection) {
+                aggregateCharging(FailureDiagnostics.Reason.POLICY_DISABLED);
+                return;
+            }
+            if (powerConnected) chargingDisabledForCurrentConnection = true;
+            recordCharging(operationId, FailureDiagnostics.Stage.TRIGGERED, FailureDiagnostics.Outcome.SKIPPED,
+                    FailureDiagnostics.Reason.POLICY_DISABLED);
+            return;
+        }
+        recordCharging(operationId, FailureDiagnostics.Stage.TRIGGERED, FailureDiagnostics.Outcome.UNCONFIRMED,
+                FailureDiagnostics.Reason.UNKNOWN);
+        if (tryCastCapsule(operationId)) return;
+        cancelRequest(FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.RESOURCE_BUSY);
         BatteryManager battery = (BatteryManager) getSystemService(BATTERY_SERVICE);
         RearAnimationManager.Session session = RearAnimationManager.beginAnimation(RearAnimationManager.AnimationType.CHARGING);
         NotificationService.chargingSessionStarted(session);
-        ChargingRequest request = new ChargingRequest(battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY), session, returningFromNotification);
+        ChargingRequest request = new ChargingRequest(battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+                session, returningFromNotification, operationId);
         activeRequest = request;
+        recordCharging(operationId, FailureDiagnostics.Stage.CONNECTING, FailureDiagnostics.Outcome.UNCONFIRMED,
+                FailureDiagnostics.Reason.UNKNOWN);
         RearAnimationManager.AnimationType previous = session.previous;
         if (previous == RearAnimationManager.AnimationType.NOTIFICATION) {
             RearAnimationManager.sendInterruptBroadcast(this, previous);
@@ -201,7 +253,7 @@ public class ChargingService extends Service {
         executePending();
     }
 
-    private boolean tryCastCapsule() {
+    private boolean tryCastCapsule(String operationId) {
         if (destroyed || !prefs.getBoolean("charging_animation_enabled", true) || !RearCastNotification.hasTarget()) return false;
         BatteryManager battery = (BatteryManager) getSystemService(BATTERY_SERVICE);
         int level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
@@ -213,7 +265,10 @@ public class ChargingService extends Service {
         castChargingToken = chargingToken;
         capsuleConnectionHandled = true;
         ChargingRequest previous = activeRequest;
-        cancelRequest();
+        recordCharging(operationId, FailureDiagnostics.Stage.START, FailureDiagnostics.Outcome.SKIPPED,
+                FailureDiagnostics.Reason.CAPSULE_ROUTED);
+        if (previous != null && previous.operationId.equals(operationId)) previous.terminalRecorded = true;
+        cancelRequest(FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.RESOURCE_BUSY);
         if (previous != null && RearAnimationManager.endAnimation(RearAnimationManager.AnimationType.CHARGING, previous.id)) {
             finishChargingAnimation(previous.id);
             RearScreenKeeperService.resumeMonitoring();
@@ -228,10 +283,15 @@ public class ChargingService extends Service {
     }
 
     private void cancelRequest() {
+        cancelRequest(FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN);
+    }
+
+    private void cancelRequest(FailureDiagnostics.Outcome outcome, FailureDiagnostics.Reason reason) {
         handler.removeCallbacks(readyCheck);
         ChargingRequest request = activeRequest;
         if (request != null) {
             request.cancelled = true;
+            recordTerminal(request, outcome, reason);
             if (!request.executing) RearAnimationManager.endAnimation(RearAnimationManager.AnimationType.CHARGING, request.id);
         }
         stopWakeupLoop();
@@ -241,18 +301,23 @@ public class ChargingService extends Service {
         ChargingRequest request = activeRequest;
         if (request == null || !isCurrent(request) || request.executing) return;
         // A cast host may have appeared while waiting for the control service.
-        if (tryCastCapsule()) return;
+        if (tryCastCapsule(request.operationId)) return;
         ITaskService service = taskService;
         if (service == null) {
             if (SystemClock.elapsedRealtime() - request.createdAt >= READY_TIMEOUT_MS) {
                 request.cancelled = true;
                 RearAnimationManager.endAnimation(RearAnimationManager.AnimationType.CHARGING, request.id);
+                recordCharging(request.operationId, FailureDiagnostics.Stage.START,
+                        FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.TIMEOUT);
+                request.terminalRecorded = true;
                 Log.w(TAG, "launch_failed reason=service_timeout request=" + request.id);
             } else {
                 handler.postDelayed(readyCheck, 100);
             }
             return;
         }
+        recordCharging(request.operationId, FailureDiagnostics.Stage.SERVICE_READY,
+                FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN);
         request.executing = true;
         worker.execute(() -> RearAnimationManager.runDisplayAction(() -> launchOnRearScreen(service, request)));
     }
@@ -260,6 +325,7 @@ public class ChargingService extends Service {
     private void launchOnRearScreen(ITaskService service, ChargingRequest request) {
         boolean rearPrepared = false;
         boolean started = false;
+        boolean launchCommandAccepted = false;
         try {
             if (!isCurrent(request)) return;
             DisplayInfoCache.getInstance().initialize(service);
@@ -275,7 +341,10 @@ public class ChargingService extends Service {
                     + " --ei batteryLevel " + request.level + " --ei rearTaskId " + request.rearTaskId
                     + " --el " + RearScreenChargingActivity.EXTRA_REQUEST_ID + " " + request.id
                     + " --ez " + RearScreenChargingActivity.EXTRA_RESUME_CHARGING + " " + request.returningFromNotification;
+            recordCharging(request.operationId, FailureDiagnostics.Stage.START,
+                    FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN);
             if (!service.executeShellCommand(command)) throw new IllegalStateException("am start failed");
+            launchCommandAccepted = true;
             started = RearAnimationDisplay.awaitForeground(service, component, getPackageName(), () -> isCurrent(request));
             if (!started) throw new IllegalStateException("charging activity not on rear display");
             Log.i(TAG, "launch_verified display_id=" + RearDisplay.requireId() + " request=" + request.id);
@@ -284,6 +353,16 @@ public class ChargingService extends Service {
             });
         } catch (Exception e) {
             Log.e(TAG, "launch_failed request=" + request.id, e);
+            if (isCurrent(request)) {
+                recordCharging(request.operationId,
+                        launchCommandAccepted ? FailureDiagnostics.Stage.VERIFY : FailureDiagnostics.Stage.START,
+                        FailureDiagnostics.Outcome.FAILED,
+                        launchCommandAccepted ? FailureDiagnostics.Reason.VALIDATION_FAILED
+                                : e instanceof android.os.RemoteException
+                                ? FailureDiagnostics.Reason.SERVICE_DISCONNECTED
+                                : FailureDiagnostics.Reason.UNKNOWN);
+                request.terminalRecorded = true;
+            }
         } finally {
             releaseWakeLock();
             if (!started || !isCurrent(request)) {
@@ -302,6 +381,44 @@ public class ChargingService extends Service {
         finish.setPackage(getPackageName());
         finish.putExtra(RearScreenChargingActivity.EXTRA_REQUEST_ID, requestId);
         sendBroadcast(finish);
+    }
+
+    private void recordCharging(String operationId, FailureDiagnostics.Stage stage,
+            FailureDiagnostics.Outcome outcome, FailureDiagnostics.Reason reason) {
+        recordCharging(operationId, stage, outcome, reason, Collections.emptySet());
+    }
+
+    private void recordCharging(String operationId, FailureDiagnostics.Stage stage,
+            FailureDiagnostics.Outcome outcome, FailureDiagnostics.Reason reason,
+            java.util.Set<FailureDiagnostics.Evidence> evidence) {
+        FailureDiagnostics.Record record = new FailureDiagnostics.Record(operationId, System.currentTimeMillis(),
+                FailureDiagnostics.Feature.CHARGING, FailureDiagnostics.Entry.BACKGROUND,
+                stage, outcome, reason, evidence, BuildConfig.VERSION_NAME);
+        try {
+            worker.execute(() -> FailureDiagnostics.INSTANCE.record(this, record));
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // Persistence must not alter receiver, animation, or shutdown behavior.
+        }
+    }
+
+    private void recordTerminal(ChargingRequest request, FailureDiagnostics.Outcome outcome,
+            FailureDiagnostics.Reason reason) {
+        if (request.terminalRecorded) return;
+        request.terminalRecorded = true;
+        java.util.Set<FailureDiagnostics.Evidence> evidence = request.rendered
+                ? Collections.singleton(FailureDiagnostics.Evidence.CONTENT_DRAW_TRAVERSAL_OBSERVED)
+                : Collections.emptySet();
+        recordCharging(request.operationId, FailureDiagnostics.Stage.STOP, outcome, reason, evidence);
+    }
+
+    private void aggregateCharging(FailureDiagnostics.Reason reason) {
+        long observedAt = System.currentTimeMillis();
+        try {
+            worker.execute(() -> FailureDiagnostics.INSTANCE.aggregate(this, FailureDiagnostics.Feature.CHARGING,
+                    FailureDiagnostics.Entry.BACKGROUND, reason, observedAt));
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // Duplicate callbacks are already ignored by the business path during shutdown.
+        }
     }
 
     static void restoreRearScreen(ITaskService service, int taskId) {
