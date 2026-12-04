@@ -9,31 +9,37 @@ import java.util.UUID
 /** Typed, host-owned evidence for feature operations. Payload values cannot carry source content. */
 internal object FailureDiagnostics {
     private const val WINDOW_MS = 72L * 60 * 60 * 1000
-    private const val AGGREGATE_WINDOW_MS = 15L * 60 * 1000
+    internal const val AGGREGATE_WINDOW_MS = 15L * 60 * 1000
     private const val MAX_BYTES = 256 * 1024
     private const val FILE_NAME = "feature-diagnostics.json"
     private val storeLock = Any()
 
     enum class Feature { CAST, DISPLAY, CHARGING, NOTIFICATION, WALLPAPER, SCREENSHOT, RECORDING, MOD, UPDATE, PRIVILEGE }
     enum class Entry {
-        PAGE, TILE, URI, BACKGROUND, WALLPAPER_STUDIO, MOD_INSTALLER, UPDATE_SCREEN,
+        PAGE, TILE, URI, BACKGROUND, WALLPAPER_STUDIO, WALLPAPER_SHORTCUT, MOD_INSTALLER, UPDATE_SCREEN,
         UPDATE_AUTOMATIC, UPDATE_MANUAL, PRIVILEGE_MANAGER,
     }
     enum class Stage {
         TRIGGERED, CONNECTING, AUTHORIZING, SERVICE_READY, CHECK, DOWNLOAD, CANDIDATE_FORMAT_VALIDATION,
-        BACKUP, WRITE, READ_BACK, RESTORE, PREPARE, START, RENDER, STOP, ENCODE, SAVE, VERIFY, HANDOFF,
-        SERVICE_DISCONNECTED, LISTENING,
+        LIST, BACKUP, WRITE, READ_BACK, RESTORE, PREPARE, START, RENDER, STOP, ENCODE, SAVE, VERIFY, HANDOFF,
+        SERVICE_DISCONNECTED, LISTENING, CAPTURE, DECODE, SHELL_PREPARE, SHELL_COMPOSE,
     }
     enum class Outcome { COMPLETED, SKIPPED, REJECTED, PARTIAL, FAILED, UNCONFIRMED }
     enum class Reason {
         UNSUPPORTED_ARCHIVE, PERMISSION_DENIED, SERVICE_DISCONNECTED, CAPABILITY_UNAVAILABLE,
-        RESOURCE_BUSY, TIMEOUT, VALIDATION_FAILED, STORAGE_FAILED, UNKNOWN,
-        POLICY_DISABLED, CAPSULE_ROUTED, CHARGING_DISCONNECTED, DUPLICATE_TRIGGER,
-        AUTHORIZATION_REQUIRED, BACKEND_UNAVAILABLE, BIND_FAILED
+        RESOURCE_BUSY, TIMEOUT, VALIDATION_FAILED, STORAGE_FAILED, PREVIEW_UNAVAILABLE,
+        PREVIEW_READ_FAILED, PREVIEW_DECODE_FAILED, BACKUP_INCOMPLETE, RESTORE_CONFLICT,
+        POLICY_DISABLED, CAPSULE_ROUTED, CHARGING_DISCONNECTED, DUPLICATE_TRIGGER, UNKNOWN,
+        AUTHORIZATION_REQUIRED, BACKEND_UNAVAILABLE, BIND_FAILED, ENCODER_FAILED,
+        NOTIFICATION_CALLBACK, NOTIFICATION_ONGOING, NOTIFICATION_SELF,
+        NOTIFICATION_NOT_SELECTED, NOTIFICATION_DND, NOTIFICATION_NOT_COVERED,
+        NOTIFICATION_AUTOGROUP, NOTIFICATION_DISPLAY_FAILED, NOTIFICATION_PROCESSING_FAILED,
+        CAPTURE_FAILED, DECODE_FAILED, SHELL_FAILED
     }
     enum class Evidence {
         SOURCE_NOT_WRITTEN, BACKUP_CONFIRMED, WRITE_CONFIRMED, READ_BACK_CONFIRMED,
-        CONTENT_DRAW_TRAVERSAL_OBSERVED
+        CONTENT_DRAW_TRAVERSAL_OBSERVED, CAPTURE_CONFIRMED, DECODE_CONFIRMED,
+        ORIGINAL_SAVED, COMPOSITE_SAVED
     }
     enum class PrivilegeBackend { SHIZUKU, ROOT }
 
@@ -106,6 +112,69 @@ internal object FailureDiagnostics {
             .filterIsInstance<AiRearWallpaperArchive.UnsupportedFormat>()
             .firstOrNull()
 
+    /** Records only the journal's typed result and explicit store replies, never exception text. */
+    fun recordWallpaperTransaction(
+        context: Context,
+        operationId: String,
+        entry: Entry,
+        restoring: Boolean,
+        connection: AiRearWallpaperConnection,
+        succeeded: Boolean,
+        readBackConfirmed: Boolean,
+        unsupportedArchive: Boolean = false,
+    ) {
+        val stage: Stage
+        val outcome: Outcome
+        val reason: Reason
+        when {
+            unsupportedArchive -> {
+                stage = Stage.CANDIDATE_FORMAT_VALIDATION
+                outcome = Outcome.REJECTED
+                reason = Reason.UNSUPPORTED_ARCHIVE
+            }
+            connection.restoreConflict -> {
+                stage = Stage.RESTORE
+                outcome = Outcome.REJECTED
+                reason = Reason.RESTORE_CONFLICT
+            }
+            connection.adoptionRejected -> {
+                stage = Stage.WRITE
+                outcome = Outcome.REJECTED
+                reason = connection.adoptionRejectionReason
+            }
+            succeeded && readBackConfirmed -> {
+                stage = if (restoring) Stage.RESTORE else Stage.READ_BACK
+                outcome = Outcome.COMPLETED
+                reason = Reason.UNKNOWN
+            }
+            readBackConfirmed -> {
+                stage = if (restoring) Stage.RESTORE else Stage.READ_BACK
+                outcome = Outcome.PARTIAL
+                reason = Reason.UNKNOWN
+            }
+            connection.writeRequested -> {
+                stage = if (restoring) Stage.RESTORE else if (connection.writeConfirmed) Stage.READ_BACK else Stage.WRITE
+                outcome = Outcome.UNCONFIRMED
+                reason = Reason.UNKNOWN
+            }
+            else -> {
+                stage = if (restoring) Stage.RESTORE else Stage.BACKUP
+                outcome = Outcome.FAILED
+                reason = Reason.UNKNOWN
+            }
+        }
+        val evidence = buildSet {
+            if (connection.backupConfirmed || (restoring && readBackConfirmed)) add(Evidence.BACKUP_CONFIRMED)
+            if (connection.writeConfirmed) add(Evidence.WRITE_CONFIRMED)
+            if (readBackConfirmed) add(Evidence.READ_BACK_CONFIRMED)
+            if (unsupportedArchive || connection.adoptionRejected || (!restoring && !connection.writeRequested))
+                add(Evidence.SOURCE_NOT_WRITTEN)
+        }
+        record(context, Record(operationId, System.currentTimeMillis(), Feature.WALLPAPER,
+            entry, stage, outcome, reason, evidence))
+    }
+
+
     @JvmStatic
     fun recordPrivilegeConnection(
         context: Context,
@@ -145,25 +214,44 @@ internal object FailureDiagnostics {
     }
 
     /** Aggregate by a fixed 15-minute bucket, never by caller-supplied text or identifier. */
-    fun aggregate(context: Context, feature: Feature, entry: Entry, reason: Reason, timestampMs: Long = System.currentTimeMillis()) {
+    fun aggregate(context: Context, feature: Feature, entry: Entry, reason: Reason, timestampMs: Long = System.currentTimeMillis()) =
+        aggregate(context, feature, entry, reason, timestampMs, 1)
+
+    /** Add a bounded anonymous callback count in one ledger write. */
+    fun aggregate(context: Context, feature: Feature, entry: Entry, reason: Reason, timestampMs: Long, increment: Int) =
+        aggregate(context, feature, entry, reason, timestampMs, timestampMs, increment)
+
+    /** Preserve the observed interval while writing a buffered count into its actual 15-minute bucket. */
+    fun aggregate(
+        context: Context,
+        feature: Feature,
+        entry: Entry,
+        reason: Reason,
+        windowStartMs: Long,
+        windowEndMs: Long,
+        increment: Int,
+    ) {
+        if (increment <= 0 || windowStartMs > windowEndMs) return
         synchronized(storeLock) { runCatching {
             val now = System.currentTimeMillis()
-            if (!inWindow(timestampMs, now)) return
+            if (!inWindow(windowStartMs, now) || !inWindow(windowEndMs, now)) return
             val file = File(context.noBackupFilesDir, FILE_NAME)
             val existing = read(file)
             val keptRecords = existing.records.filter { inWindow(it.timestampMs, now) }
             val keptAggregates = existing.aggregates.filter { it.windowStartMs >= now - WINDOW_MS }.toMutableList()
             val expired = existing.records.size - keptRecords.size + existing.aggregates.size - keptAggregates.size
-            val bucket = timestampMs / AGGREGATE_WINDOW_MS * AGGREGATE_WINDOW_MS
+            val bucket = windowStartMs / AGGREGATE_WINDOW_MS * AGGREGATE_WINDOW_MS
+            if (windowEndMs / AGGREGATE_WINDOW_MS * AGGREGATE_WINDOW_MS != bucket) return
             val index = keptAggregates.indexOfFirst {
                 it.feature == feature && it.entry == entry && it.reason == reason &&
                     it.bucketStartMs == bucket && it.appVersion == BuildConfig.VERSION_NAME
             }
-            if (index < 0) keptAggregates += AggregateRecord(feature, entry, reason, bucket, timestampMs, timestampMs, 1)
+            if (index < 0) keptAggregates += AggregateRecord(feature, entry, reason, bucket,
+                windowStartMs, windowEndMs, increment)
             else keptAggregates[index] = keptAggregates[index].let {
-                it.copy(windowStartMs = minOf(it.windowStartMs, timestampMs),
-                    windowEndMs = maxOf(it.windowEndMs, timestampMs),
-                    count = (it.count + 1).coerceAtMost(Int.MAX_VALUE))
+                it.copy(windowStartMs = minOf(it.windowStartMs, windowStartMs),
+                    windowEndMs = maxOf(it.windowEndMs, windowEndMs),
+                    count = (it.count.toLong() + increment).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
             }
             write(file, Ledger(keptRecords, keptAggregates, existing.evicted + expired))
         } }

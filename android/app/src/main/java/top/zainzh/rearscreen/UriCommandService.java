@@ -37,6 +37,7 @@ import top.zainzh.rearscreen.platform.LegacyDisplayOccupancy;
  */
 public class UriCommandService extends IntentService {
     private static final String TAG = "UriCommandService";
+    static final String EXTRA_SCREENSHOT_TILE = "internalScreenshotTile";
 
     private volatile boolean taskServiceReleased;
     private volatile ITaskService taskService;
@@ -99,7 +100,17 @@ public class UriCommandService extends IntentService {
         // 确保TaskService已连接
         if (!ensureTaskServiceConnected()) {
             Log.e(TAG, "❌ TaskService未连接");
-            if ("screenshot".equals(uri.getHost())) showToast(getString(R.string.rear_screenshot_service_unavailable));
+            if ("screenshot".equals(uri.getHost())) {
+                FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(
+                        java.util.UUID.randomUUID().toString(), System.currentTimeMillis(),
+                        FailureDiagnostics.Feature.SCREENSHOT,
+                        intent.getBooleanExtra(EXTRA_SCREENSHOT_TILE, false)
+                                ? FailureDiagnostics.Entry.TILE : FailureDiagnostics.Entry.URI,
+                        FailureDiagnostics.Stage.CONNECTING, FailureDiagnostics.Outcome.FAILED,
+                        FailureDiagnostics.Reason.SERVICE_DISCONNECTED,
+                        java.util.Collections.<FailureDiagnostics.Evidence>emptySet(), BuildConfig.VERSION_NAME));
+                showToast(getString(R.string.rear_screenshot_service_unavailable));
+            }
             return;
         }
         if (intent.getBooleanExtra("fromQuickSettings", false)) {
@@ -121,7 +132,7 @@ public class UriCommandService extends IntentService {
                 handleReturn(uri);
                 break;
             case "screenshot":
-                handleScreenshot();
+                handleScreenshot(intent.getBooleanExtra(EXTRA_SCREENSHOT_TILE, false));
                 break;
             case "config":
                 handleConfig(uri);
@@ -522,10 +533,11 @@ public class UriCommandService extends IntentService {
     /**
      * 处理截图命令
      */
-    private void handleScreenshot() {
+    private void handleScreenshot(boolean fromScreenshotTile) {
         try {
             screenshotStatus(R.string.rear_screenshot_saving);
             RearScreenshotPipeline.Result result = RearScreenshotPipeline.capture(this, taskService,
+                    fromScreenshotTile ? FailureDiagnostics.Entry.TILE : FailureDiagnostics.Entry.URI,
                     () -> {
                         screenshotStatus(R.string.rear_screenshot_preparing);
                         showToast(getString(R.string.rear_screenshot_preparing));
@@ -535,6 +547,7 @@ public class UriCommandService extends IntentService {
                 case SHELL: message = R.string.rear_screenshot_saved_shell; break;
                 case SHELL_AND_ORIGINAL: message = R.string.rear_screenshot_saved_both; break;
                 case ORIGINAL_FALLBACK: message = R.string.rear_screenshot_saved_fallback; break;
+                case ORIGINAL_FALLBACK_SAVE_FAILED: message = R.string.rear_screenshot_saved_original_only; break;
                 case SHELL_ORIGINAL_FAILED: message = R.string.rear_screenshot_saved_shell_only; break;
                 default: message = R.string.toast_screenshot_saved;
             }
