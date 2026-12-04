@@ -1,0 +1,103 @@
+package top.zainzh.rearscreen
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.net.Uri
+import androidx.core.content.FileProvider
+import org.json.JSONObject
+import java.io.File
+
+/** Drives the existing diagnostics share action and reads its granted FileProvider content. */
+class DiagnosticsReportUi(
+    private val instrumentation: Instrumentation,
+    private val activity: Activity,
+) {
+    fun openDiagnostics() {
+        clickDescription(NativeStrings.get(activity, "nav_settings"))
+        clickText(NativeStrings.get(activity, "diagnostics"))
+        waitForText(activity.getString(R.string.compat_copy))
+    }
+
+    fun shareReport(): JSONObject {
+        clickText(activity.getString(R.string.compat_share))
+        val file = File(activity.cacheDir, "diagnostics/Yingqiao-compatibility.json")
+        waitFor { file.isFile }
+        val uri: Uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", file)
+        val report = activity.contentResolver.openInputStream(uri).use { input ->
+            checkNotNull(input) { "The diagnostics FileProvider URI must be readable" }
+            JSONObject(input.bufferedReader().use { it.readText() })
+        }
+        instrumentation.uiAutomation.performGlobalAction(
+            android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
+        )
+        return report
+    }
+
+    fun openAndShareReport(): JSONObject {
+        openDiagnostics()
+        return shareReport()
+    }
+
+    private fun clickDescription(value: String) = click(find(value, byDescription = true))
+
+    private fun clickText(value: String) = click(findVisible(value))
+
+    private fun click(node: android.view.accessibility.AccessibilityNodeInfo?) {
+        var target = checkNotNull(node) { "Expected diagnostics action is not visible" }
+        while (!target.isClickable) {
+            val parent = target.parent ?: break
+            target = parent
+        }
+        check(target.isClickable && target.performAction(
+            android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK,
+        )) { "Expected diagnostics action must be clickable" }
+    }
+
+    private fun waitForText(value: String) = waitFor { find(value, byDescription = false) != null }
+
+    private fun waitFor(condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 15_000
+        while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(30)
+        check(condition()) { "Timed out waiting for diagnostics UI" }
+    }
+
+    private fun find(value: String, byDescription: Boolean): android.view.accessibility.AccessibilityNodeInfo? {
+        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return null
+        return find(root, value, byDescription)
+    }
+
+    private fun findVisible(value: String): android.view.accessibility.AccessibilityNodeInfo? {
+        repeat(15) {
+            find(value, byDescription = false)?.let { return it }
+            val root = instrumentation.uiAutomation.rootInActiveWindow ?: return null
+            if (!scrollForward(root)) return null
+            instrumentation.waitForIdleSync()
+        }
+        return find(value, byDescription = false)
+    }
+
+    private fun scrollForward(node: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+        if (node.isScrollable && node.performAction(
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD,
+            )) return true
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            if (scrollForward(child)) return true
+        }
+        return false
+    }
+
+    private fun find(
+        node: android.view.accessibility.AccessibilityNodeInfo,
+        value: String,
+        byDescription: Boolean,
+    ): android.view.accessibility.AccessibilityNodeInfo? {
+        val actual = if (byDescription) node.contentDescription else node.text
+        if (actual?.toString() == value) return node
+        for (index in 0 until node.childCount) {
+            val found = node.getChild(index)?.let { find(it, value, byDescription) }
+            if (found != null) return found
+        }
+        return null
+    }
+}
