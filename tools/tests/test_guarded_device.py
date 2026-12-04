@@ -84,7 +84,10 @@ elif cmd[:3] == ["shell", "am", "instrument"]:
     if not method: method = "runsOnlyOnRootDedicatedEmulatorAndDebugVariant"
     state["runner_active"] = True; save()
     with open(os.environ["FAKE_RUNNER_STARTED"], "w", encoding="utf-8") as f: f.write(str(os.getpid()))
-    if mode == "timeout_instrument":
+    if mode == "fail_second" and selector == os.environ.get("FAKE_FAIL_SELECTOR"):
+        print("INSTRUMENTATION_FAILED: Process crashed.\nINSTRUMENTATION_CODE: -1")
+        state["runner_active"] = False; save()
+    elif mode == "timeout_instrument":
         time.sleep(2)
         state["runner_active"] = False; save()
         with open(os.environ["FAKE_RUNNER_FINISHED"], "w", encoding="utf-8") as f: f.write("finished")
@@ -115,6 +118,10 @@ elif cmd[:3] == ["shell", "am", "instrument"]:
     else:
         print("INSTRUMENTATION_STATUS: class=" + class_name + "\nINSTRUMENTATION_STATUS: test=" + method + "\nINSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS: class=" + class_name + "\nINSTRUMENTATION_STATUS: test=" + method + "\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=\nTime: 0.1\n\nOK (1 test)\nINSTRUMENTATION_CODE: -1")
         state["runner_active"] = False; save()
+elif cmd[:3] == ["shell", "am", "force-stop"]:
+    state["force_stopped"] = cmd[3]
+    save()
+    print("Success")
 elif cmd[0] == "uninstall":
     package = cmd[1]
     if mode.endswith("fail_uninstall"):
@@ -202,6 +209,14 @@ class GuardedDeviceTests(unittest.TestCase):
         return gd.run_instrument(str(self.fake), self.session, self.app, self.test,
                                  runner, selector, str(self.aapt), timeout,
                                  allow_phone_debug_tests=allow_phone_debug_tests)
+
+    def run_after_restart(self, first="top.zainzh.rearscreen.DiagnosticsRestartTest#writeEvidence",
+                          second="top.zainzh.rearscreen.DiagnosticsRestartTest#shareAndCopyEvidence",
+                          allow_phone_debug_tests=False):
+        return gd.run_instrument(str(self.fake), self.session, self.app, self.test,
+                                 "androidx.test.runner.AndroidJUnitRunner", first, str(self.aapt), 5,
+                                 allow_phone_debug_tests=allow_phone_debug_tests,
+                                 after_restart_selector=second)
 
     def phone_session(self):
         return {"schema_version": 1, "server": {"host": "127.0.0.1", "port": 5039}, "serial": "transport-phone-test", "target": {"kind": "phone", **self.phone_identity}}
@@ -305,6 +320,50 @@ class GuardedDeviceTests(unittest.TestCase):
     def test_explicit_single_class_selector_is_supported(self):
         self.run_instrument("top.zainzh.rearscreen.DeviceIsolationSmokeTest")
         self.assertEqual([], self.state()["installed"])
+
+    def test_two_phase_mode_runs_in_order_force_stops_app_and_cleans_new_packages(self):
+        self.run_after_restart()
+        business = [command for command in self.commands()
+                    if command[:3] == ["shell", "am", "instrument"]
+                    or command[:3] == ["shell", "am", "force-stop"]]
+        self.assertEqual(["top.zainzh.rearscreen.DiagnosticsRestartTest#writeEvidence",
+                          "top.zainzh.rearscreen.DiagnosticsRestartTest#shareAndCopyEvidence"],
+                         [command[7].strip("'") for command in business if command[:3] == ["shell", "am", "instrument"]])
+        self.assertEqual(["shell", "am", "force-stop", "top.zainzh.rearscreen.debug"], business[1])
+        self.assertEqual([], self.state()["installed"])
+
+    def test_second_phase_failure_still_cleans_only_new_packages(self):
+        os.environ["FAKE_MODE"] = "fail_second"
+        os.environ["FAKE_FAIL_SELECTOR"] = "top.zainzh.rearscreen.DiagnosticsRestartTest#shareAndCopyEvidence"
+        with self.assertRaisesRegex(gd.GuardError, "崩溃"):
+            self.run_after_restart()
+        self.assertEqual([], self.state()["installed"])
+        calls = [command for command in self.commands()
+                 if command[:3] == ["shell", "am", "instrument"]]
+        self.assertEqual(2, len(calls))
+
+    def test_first_phase_failure_skips_restart_and_second_phase(self):
+        os.environ["FAKE_MODE"] = "failed_instrument"
+        with self.assertRaises(gd.GuardError):
+            self.run_after_restart()
+        self.assertEqual([], self.state()["installed"])
+        self.assertEqual(1, len([command for command in self.commands()
+                                if command[:3] == ["shell", "am", "instrument"]]))
+        self.assertFalse(any(command[:3] == ["shell", "am", "force-stop"] for command in self.commands()))
+
+    def test_two_phase_is_forbidden_on_phone_even_with_allow_flag(self):
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
+        self.session = self.phone_session()
+        with self.assertRaisesRegex(gd.GuardError, "仅允许在专用emulator"):
+            self.run_after_restart(allow_phone_debug_tests=True)
+        self.assertEqual([], self.invocations())
+
+    def test_two_phase_requires_two_exact_method_selectors(self):
+        for first, second in (("top.zainzh.rearscreen.DiagnosticsRestartTest", "top.zainzh.rearscreen.X#method"),
+                              ("top.zainzh.rearscreen.X#method", "top.zainzh.rearscreen.DiagnosticsRestartTest")):
+            with self.subTest(first=first, second=second), self.assertRaisesRegex(gd.GuardError, "两个精确"):
+                self.run_after_restart(first, second)
+            self.assertEqual([], self.invocations())
 
     def test_private_phone_identity_rejects_missing_malformed_duplicate_and_unsafe_files(self):
         session = self.phone_session()

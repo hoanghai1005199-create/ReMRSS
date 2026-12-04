@@ -1,6 +1,7 @@
 package top.zainzh.rearscreen
 
 import android.app.Activity
+import android.content.ClipboardManager
 import android.net.Uri
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.ComposeTestRule
@@ -47,5 +48,14 @@ class DiagnosticsReportUi(
     fun openAndShareReport(): JSONObject {
         openDiagnostics()
         return shareReport()
+    }
+
+    fun copyReport(): JSONObject {
+        compose.onNodeWithText(activity.getString(R.string.compat_copy)).assertIsDisplayed().performClick()
+        val clipboard = activity.getSystemService(ClipboardManager::class.java)
+        val text = checkNotNull(clipboard.primaryClip?.getItemAt(0)?.text) {
+            "The existing diagnostics copy action must populate the clipboard"
+        }.toString()
+        return JSONObject(text)
     }
 }

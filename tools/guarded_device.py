@@ -401,7 +401,7 @@ def confirm_after_install_failure(adb: str, session: dict[str, Any], package: st
         raise GuardError(f"安装失败: {original_error}\n设备包状态未知，无法确认是否需要清理 {package}: {query_error}") from original_error
 
 
-def run_instrument(adb: str, session: dict[str, Any], app_apk: Path, test_apk: Path, runner: str, selector: str, aapt: str, timeout: float, *, allow_phone_debug_tests: bool = False) -> None:
+def run_instrument(adb: str, session: dict[str, Any], app_apk: Path, test_apk: Path, runner: str, selector: str, aapt: str, timeout: float, *, allow_phone_debug_tests: bool = False, after_restart_selector: str | None = None) -> None:
     target = session.get("target") if isinstance(session, dict) else None
     kind = target.get("kind") if isinstance(target, dict) else None
     if allow_phone_debug_tests and kind != "phone":
@@ -410,6 +410,11 @@ def run_instrument(adb: str, session: dict[str, Any], app_apk: Path, test_apk: P
         raise GuardError("真机instrumentation默认关闭；仅在显式授权时使用--allow-phone-debug-tests")
     if kind not in {"emulator", "phone"}:
         raise GuardError("instrumentation目标类型无效")
+    if after_restart_selector is not None:
+        if kind != "emulator":
+            raise GuardError("跨进程两阶段验收仅允许在专用emulator上执行")
+        if validate_test_selector(selector)[1] is None or validate_test_selector(after_restart_selector)[1] is None:
+            raise GuardError("跨进程两阶段验收必须提供两个精确的class#method selector")
     if kind == "phone":
         validate_session(session)
     validate_test_selector(selector)
@@ -461,18 +466,28 @@ def run_instrument(adb: str, session: dict[str, Any], app_apk: Path, test_apk: P
                 print(f"安装中断；{test_package}状态未知，无法确认/清理。由设备操作负责人核对设备并恢复：{query_error}", file=sys.stderr)
             raise
         validate_identity(adb, session)
-        output = adb_call(
-            adb,
-            session,
-            ["shell", "am", "instrument", "-w", "-r", "-e", "class", shlex.quote(selector), shlex.quote(runner_component)],
-            timeout=timeout,
-        )
-        if kind == "phone":
-            completed_count = parse_instrumentation_output(output, selector)
-            print(f"真机 instrumentation 通过：{completed_count} 个测试")
-        else:
-            print(output)
-            parse_instrumentation_output(output, selector)
+        selectors = [selector]
+        if after_restart_selector is not None:
+            selectors.append(after_restart_selector)
+        for index, selected in enumerate(selectors):
+            validate_identity(adb, session)
+            output = adb_call(
+                adb,
+                session,
+                ["shell", "am", "instrument", "-w", "-r", "-e", "class", shlex.quote(selected), shlex.quote(runner_component)],
+                timeout=timeout,
+            )
+            if kind == "phone":
+                completed_count = parse_instrumentation_output(output, selected)
+                print(f"真机 instrumentation 通过：{completed_count} 个测试")
+            else:
+                print(output)
+                parse_instrumentation_output(output, selected)
+            if index == 0 and after_restart_selector is not None:
+                # Kill only the app process created by this just-installed debug package;
+                # retain app data so the second instrumentation can verify persistence.
+                validate_identity(adb, session)
+                adb_call(adb, session, ["shell", "am", "force-stop", shlex.quote(app_package)], timeout=timeout)
     except BaseException as exc:
         operation_error = exc
 
@@ -512,6 +527,7 @@ def main(argv: list[str] | None = None) -> int:
     instrument.add_argument("--test-apk", type=Path, required=True)
     instrument.add_argument("--runner", required=True, help="APK manifest中声明的Instrumentation Java类")
     instrument.add_argument("--class", dest="selector", required=True, help="一个本项目测试类，可选追加#method")
+    instrument.add_argument("--after-restart-class", dest="after_restart_selector", help="仅emulator两阶段验收：首次selector成功后force-stop本轮debug app，再运行此精确class#method；保留数据")
     instrument.add_argument("--timeout", type=float, default=180.0)
     instrument.add_argument("--allow-phone-debug-tests", action="store_true", help="显式允许在已核验的固定真机安装/运行本项目debug与test APK；默认拒绝")
     args = parser.parse_args(argv)
@@ -530,7 +546,8 @@ def main(argv: list[str] | None = None) -> int:
         validate_test_selector(args.selector)
         aapt = aapt_path(args.aapt)
         run_instrument(adb, session, args.app_apk, args.test_apk, args.runner, args.selector, aapt, args.timeout,
-                       allow_phone_debug_tests=args.allow_phone_debug_tests)
+                       allow_phone_debug_tests=args.allow_phone_debug_tests,
+                       after_restart_selector=args.after_restart_selector)
     except (GuardError, OSError, subprocess.SubprocessError) as exc:
         print(f"设备入口拒绝/失败: {exc}", file=sys.stderr)
         return 2
