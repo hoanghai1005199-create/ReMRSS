@@ -414,31 +414,107 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                     }
                     
                     case "setRearDpi": {
+                        String operationId = java.util.UUID.randomUUID().toString();
+                        FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.APPLY,
+                                FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN,
+                                java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
                         if (taskService != null) {
+                            boolean applyAcknowledged = false;
                             try {
                                 int dpi = (int) call.argument("dpi");
                                 boolean success = RearAnimationManager.callDisplayAction(() -> taskService.setRearDpi(dpi));
-                                result.success(success);
+                                if (!success) {
+                                    FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                            System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                            FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.APPLY,
+                                            FailureDiagnostics.Outcome.REJECTED, FailureDiagnostics.Reason.CONFIGURATION_REJECTED,
+                                            java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
+                                    result.success(false);
+                                } else {
+                                    applyAcknowledged = true;
+                                    int actual = taskService.getCurrentRearDpi();
+                                    boolean matches = actual == dpi;
+                                    boolean readBackAvailable = actual > 0;
+                                    java.util.EnumSet<FailureDiagnostics.Evidence> evidence = java.util.EnumSet.of(
+                                            FailureDiagnostics.Evidence.CONFIGURATION_APPLIED);
+                                    if (readBackAvailable) evidence.add(FailureDiagnostics.Evidence.CONFIGURATION_READ_BACK_OBSERVED);
+                                    FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                            System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                            FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.CONFIGURATION_READ_BACK,
+                                            matches ? FailureDiagnostics.Outcome.COMPLETED
+                                                    : readBackAvailable ? FailureDiagnostics.Outcome.FAILED : FailureDiagnostics.Outcome.UNCONFIRMED,
+                                            matches || !readBackAvailable ? FailureDiagnostics.Reason.UNKNOWN
+                                                    : FailureDiagnostics.Reason.READ_BACK_MISMATCH,
+                                            evidence));
+                                    result.success(matches);
+                                }
                             } catch (Exception e) {
+                                FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                        System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                        FailureDiagnostics.Entry.PAGE, applyAcknowledged
+                                                ? FailureDiagnostics.Stage.CONFIGURATION_READ_BACK : FailureDiagnostics.Stage.APPLY,
+                                        FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN,
+                                        applyAcknowledged
+                                                ? java.util.EnumSet.of(FailureDiagnostics.Evidence.CONFIGURATION_APPLIED)
+                                                : java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
                                 Log.e(TAG, "Failed to set rear DPI", e);
                                 result.error("ERROR", e.getMessage(), null);
                             }
                         } else {
+                            FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                    System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                    FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.APPLY,
+                                    FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.SERVICE_DISCONNECTED,
+                                    java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
                             result.error("ERROR", "TaskService not available", null);
                         }
                         break;
                     }
                     
                     case "resetRearDpi": {
+                        String operationId = java.util.UUID.randomUUID().toString();
+                        FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.APPLY,
+                                FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN,
+                                java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
                         if (taskService != null) {
                             try {
                                 boolean success = RearAnimationManager.callDisplayAction(() -> taskService.resetRearDpi());
-                                result.success(success);
+                                if (!success) {
+                                    FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                            System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                            FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.APPLY,
+                                            FailureDiagnostics.Outcome.REJECTED, FailureDiagnostics.Reason.CONFIGURATION_REJECTED,
+                                            java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
+                                    result.success(false);
+                                } else {
+                                    // The service acknowledges resetRearDpi, but exposes no state indicating
+                                    // whether the OEM density override was actually removed.
+                                    FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                            System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                            FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.APPLY,
+                                            FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN,
+                                            java.util.EnumSet.of(FailureDiagnostics.Evidence.CONFIGURATION_APPLIED)));
+                                    result.success(true);
+                                }
                             } catch (Exception e) {
+                                FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                        System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                        FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.APPLY,
+                                        FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN,
+                                        java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
                                 Log.e(TAG, "Failed to reset rear DPI", e);
                                 result.error("ERROR", e.getMessage(), null);
                             }
                         } else {
+                            FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                    System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                    FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.APPLY,
+                                    FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.SERVICE_DISCONNECTED,
+                                    java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
                             result.error("ERROR", "TaskService not available", null);
                         }
                         break;
@@ -480,17 +556,61 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                     }
                     
                     case "setDisplayRotation": {
+                        String operationId = java.util.UUID.randomUUID().toString();
+                        FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.APPLY,
+                                FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN,
+                                java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
                         if (taskService != null) {
+                            boolean applyAcknowledged = false;
                             try {
                                 int displayId = (int) call.argument("displayId");
                                 int rotation = (int) call.argument("rotation");
                                 boolean success = RearAnimationManager.callDisplayAction(
                                         () -> taskService.setDisplayRotation(displayId, rotation));
-                                result.success(success);
+                                if (!success) {
+                                    FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                            System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                            FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.APPLY,
+                                            FailureDiagnostics.Outcome.REJECTED, FailureDiagnostics.Reason.CONFIGURATION_REJECTED,
+                                            java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
+                                    result.success(false);
+                                } else {
+                                    applyAcknowledged = true;
+                                    int actual = taskService.getDisplayRotation(displayId);
+                                    boolean matches = actual == rotation;
+                                    boolean readBackAvailable = actual >= 0 && actual <= 3;
+                                    java.util.EnumSet<FailureDiagnostics.Evidence> evidence = java.util.EnumSet.of(
+                                            FailureDiagnostics.Evidence.CONFIGURATION_APPLIED);
+                                    if (readBackAvailable) evidence.add(FailureDiagnostics.Evidence.CONFIGURATION_READ_BACK_OBSERVED);
+                                    FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                            System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                            FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.CONFIGURATION_READ_BACK,
+                                            matches ? FailureDiagnostics.Outcome.COMPLETED
+                                                    : readBackAvailable ? FailureDiagnostics.Outcome.FAILED : FailureDiagnostics.Outcome.UNCONFIRMED,
+                                            matches || !readBackAvailable ? FailureDiagnostics.Reason.UNKNOWN
+                                                    : FailureDiagnostics.Reason.READ_BACK_MISMATCH,
+                                            evidence));
+                                    result.success(matches);
+                                }
                             } catch (Exception e) {
+                                FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                        System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                        FailureDiagnostics.Entry.PAGE, applyAcknowledged
+                                                ? FailureDiagnostics.Stage.CONFIGURATION_READ_BACK : FailureDiagnostics.Stage.APPLY,
+                                        FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN,
+                                        applyAcknowledged
+                                                ? java.util.EnumSet.of(FailureDiagnostics.Evidence.CONFIGURATION_APPLIED)
+                                                : java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
                                 result.error("ERROR", e.getMessage(), null);
                             }
                         } else {
+                            FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                    System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                    FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.APPLY,
+                                    FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.SERVICE_DISCONNECTED,
+                                    java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
                             result.error("ERROR", "TaskService not available", null);
                         }
                         break;
@@ -521,12 +641,27 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                     case "setProximitySensorEnabled": {
                         // V2.2: 设置接近传感器开关
                         boolean enabled = (boolean) call.argument("enabled");
+                        String operationId = null;
+                        if (Boolean.TRUE.equals(call.argument("userInitiated"))) {
+                            operationId = java.util.UUID.randomUUID().toString();
+                            FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                    System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                    FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.CONFIGURATION,
+                                    FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN,
+                                    java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
+                        }
                         
                         // 通知RearScreenKeeperService更新状态
                         Intent intent = new Intent(this, RearScreenKeeperService.class);
                         intent.setAction("ACTION_SET_PROXIMITY_ENABLED");
                         intent.putExtra("enabled", enabled);
                         startService(intent);
+                        if (operationId != null) FailureDiagnostics.INSTANCE.record(this,
+                                new FailureDiagnostics.Record(operationId, System.currentTimeMillis(),
+                                        FailureDiagnostics.Feature.DISPLAY, FailureDiagnostics.Entry.PAGE,
+                                        FailureDiagnostics.Stage.APPLY, FailureDiagnostics.Outcome.UNCONFIRMED,
+                                        FailureDiagnostics.Reason.CONFIGURATION_SAVED_ONLY,
+                                        java.util.EnumSet.of(FailureDiagnostics.Evidence.CONFIGURATION_SAVED)));
                         
                         result.success(true);
                         break;
@@ -535,12 +670,27 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                     case "setKeepScreenOnEnabled": {
                         // V2.5: 设置背屏常亮开关
                         boolean enabled = (boolean) call.argument("enabled");
+                        String operationId = null;
+                        if (Boolean.TRUE.equals(call.argument("userInitiated"))) {
+                            operationId = java.util.UUID.randomUUID().toString();
+                            FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                    System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                    FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.APPLY,
+                                    FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN,
+                                    java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
+                        }
                         
                         // 通知RearScreenKeeperService更新状态
                         Intent intent = new Intent(this, RearScreenKeeperService.class);
                         intent.setAction("ACTION_SET_KEEP_SCREEN_ON_ENABLED");
                         intent.putExtra("enabled", enabled);
                         startService(intent);
+                        if (operationId != null) FailureDiagnostics.INSTANCE.record(this,
+                                new FailureDiagnostics.Record(operationId, System.currentTimeMillis(),
+                                        FailureDiagnostics.Feature.DISPLAY, FailureDiagnostics.Entry.PAGE,
+                                        FailureDiagnostics.Stage.APPLY, FailureDiagnostics.Outcome.UNCONFIRMED,
+                                        FailureDiagnostics.Reason.CONFIGURATION_SAVED_ONLY,
+                                        java.util.EnumSet.of(FailureDiagnostics.Evidence.CONFIGURATION_SAVED)));
                         
                         result.success(true);
                         break;
@@ -549,6 +699,15 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                     case "setAlwaysWakeUpEnabled": {
                         // V3.5: 设置未投放应用时常亮开关
                         boolean enabled = (boolean) call.argument("enabled");
+                        String operationId = null;
+                        if (Boolean.TRUE.equals(call.argument("userInitiated"))) {
+                            operationId = java.util.UUID.randomUUID().toString();
+                            FailureDiagnostics.INSTANCE.record(this, new FailureDiagnostics.Record(operationId,
+                                    System.currentTimeMillis(), FailureDiagnostics.Feature.DISPLAY,
+                                    FailureDiagnostics.Entry.PAGE, FailureDiagnostics.Stage.CONFIGURATION,
+                                    FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN,
+                                    java.util.Collections.<FailureDiagnostics.Evidence>emptySet()));
+                        }
                         
                         SharedPreferences prefs = getSharedPreferences("mrss_settings", MODE_PRIVATE);
                         prefs.edit().putBoolean("always_wakeup_enabled", enabled).apply();
@@ -561,6 +720,12 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                             stopService(intent);
                             Log.d(TAG, "AlwaysWakeUpService stopped");
                         }
+                        if (operationId != null) FailureDiagnostics.INSTANCE.record(this,
+                                new FailureDiagnostics.Record(operationId, System.currentTimeMillis(),
+                                        FailureDiagnostics.Feature.DISPLAY, FailureDiagnostics.Entry.PAGE,
+                                        FailureDiagnostics.Stage.APPLY, FailureDiagnostics.Outcome.UNCONFIRMED,
+                                        FailureDiagnostics.Reason.CONFIGURATION_SAVED_ONLY,
+                                        java.util.EnumSet.of(FailureDiagnostics.Evidence.CONFIGURATION_SAVED)));
                         
                         result.success(true);
                         break;

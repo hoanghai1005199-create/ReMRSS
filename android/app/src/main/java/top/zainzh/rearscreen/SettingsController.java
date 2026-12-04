@@ -518,7 +518,11 @@ final class SettingsController {
             activity.runAction(otherMethod, argument("enabled", false), (v, error) -> { if (error != null) toast(error); });
         }
         updateHome();
-        activity.runAction(method, argument("enabled", enabled), (value, error) -> {
+        Map<String, Object> actionArguments = argument("enabled", enabled);
+        if (method.equals("setAlwaysWakeUpEnabled") || method.equals("setKeepScreenOnEnabled")
+                || method.equals("setProximitySensorEnabled"))
+            actionArguments.put("userInitiated", true);
+        activity.runAction(method, actionArguments, (value, error) -> {
             if (destroyed) return;
             if (error != null || Boolean.FALSE.equals(value)) {
                 preferences.putBoolean(key, previous);
