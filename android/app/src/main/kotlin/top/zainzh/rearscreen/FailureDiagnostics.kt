@@ -14,20 +14,30 @@ internal object FailureDiagnostics {
     private const val FILE_NAME = "feature-diagnostics.json"
     private val storeLock = Any()
 
-    enum class Feature { CAST, DISPLAY, CHARGING, NOTIFICATION, WALLPAPER, SCREENSHOT, RECORDING, MOD, UPDATE }
-    enum class Entry { PAGE, TILE, URI, BACKGROUND, WALLPAPER_STUDIO, MOD_INSTALLER, UPDATE_SCREEN, UPDATE_AUTOMATIC, UPDATE_MANUAL }
+    enum class Feature { CAST, DISPLAY, CHARGING, NOTIFICATION, WALLPAPER, SCREENSHOT, RECORDING, MOD, UPDATE, PRIVILEGE }
+    enum class Entry {
+        PAGE, TILE, URI, BACKGROUND, WALLPAPER_STUDIO, MOD_INSTALLER, UPDATE_SCREEN,
+        UPDATE_AUTOMATIC, UPDATE_MANUAL, PRIVILEGE_MANAGER,
+    }
     enum class Stage {
         TRIGGERED, CONNECTING, AUTHORIZING, SERVICE_READY, CHECK, DOWNLOAD, CANDIDATE_FORMAT_VALIDATION,
-        BACKUP, WRITE, READ_BACK, RESTORE, PREPARE, START, RENDER, STOP, ENCODE, SAVE, VERIFY, HANDOFF
+        BACKUP, WRITE, READ_BACK, RESTORE, PREPARE, START, RENDER, STOP, ENCODE, SAVE, VERIFY, HANDOFF,
+        SERVICE_DISCONNECTED, LISTENING,
     }
     enum class Outcome { COMPLETED, SKIPPED, REJECTED, PARTIAL, FAILED, UNCONFIRMED }
     enum class Reason {
         UNSUPPORTED_ARCHIVE, PERMISSION_DENIED, SERVICE_DISCONNECTED, CAPABILITY_UNAVAILABLE,
-        RESOURCE_BUSY, TIMEOUT, VALIDATION_FAILED, STORAGE_FAILED, UNKNOWN
+        RESOURCE_BUSY, TIMEOUT, VALIDATION_FAILED, STORAGE_FAILED, UNKNOWN,
+        POLICY_DISABLED, CAPSULE_ROUTED, CHARGING_DISCONNECTED, DUPLICATE_TRIGGER,
+        AUTHORIZATION_REQUIRED, BACKEND_UNAVAILABLE, BIND_FAILED
     }
-    enum class Evidence { SOURCE_NOT_WRITTEN, BACKUP_CONFIRMED, WRITE_CONFIRMED, READ_BACK_CONFIRMED }
+    enum class Evidence {
+        SOURCE_NOT_WRITTEN, BACKUP_CONFIRMED, WRITE_CONFIRMED, READ_BACK_CONFIRMED,
+        CONTENT_DRAW_TRAVERSAL_OBSERVED
+    }
+    enum class PrivilegeBackend { SHIZUKU, ROOT }
 
-    data class Record(
+    data class Record @JvmOverloads constructor(
         val operationId: String,
         val timestampMs: Long,
         val feature: Feature,
@@ -37,6 +47,8 @@ internal object FailureDiagnostics {
         val reason: Reason,
         val evidence: Set<Evidence>,
         val appVersion: String = BuildConfig.VERSION_NAME,
+        val selectedBackend: PrivilegeBackend? = null,
+        val actualBackend: PrivilegeBackend? = null,
     ) {
         fun toJson() = JSONObject()
             .put("operationId", operationId)
@@ -47,6 +59,8 @@ internal object FailureDiagnostics {
             .put("stage", stage.name.lowercase())
             .put("outcome", outcome.name.lowercase())
             .put("reason", reason.name.lowercase())
+            .apply { selectedBackend?.let { put("selectedBackend", it.name.lowercase()) } }
+            .apply { actualBackend?.let { put("actualBackend", it.name.lowercase()) } }
             .put("evidence", JSONArray().apply { evidence.sortedBy { it.name }.forEach { put(it.name.lowercase()) } })
     }
 
@@ -91,6 +105,21 @@ internal object FailureDiagnostics {
             .take(8)
             .filterIsInstance<AiRearWallpaperArchive.UnsupportedFormat>()
             .firstOrNull()
+
+    @JvmStatic
+    fun recordPrivilegeConnection(
+        context: Context,
+        operationId: String,
+        stage: Stage,
+        outcome: Outcome,
+        reason: Reason,
+        selectedBackend: PrivilegeBackend,
+        actualBackend: PrivilegeBackend? = null,
+    ) {
+        record(context, Record(operationId, System.currentTimeMillis(), Feature.PRIVILEGE,
+            Entry.PRIVILEGE_MANAGER, stage, outcome, reason, emptySet(),
+            selectedBackend = selectedBackend, actualBackend = actualBackend))
+    }
 
     /** A repeated stage for one operation replaces the prior state and accumulates confirmed evidence. */
     fun record(context: Context, record: Record) {
@@ -240,7 +269,11 @@ internal object FailureDiagnostics {
                     buildSet {
                         for (evidenceIndex in 0 until evidence.length())
                             add(Evidence.valueOf(evidence.getString(evidenceIndex).uppercase()))
-                    }, version)
+                    }, version,
+                    value.optString("selectedBackend").takeIf { it.isNotEmpty() && it != "null" }
+                        ?.let { PrivilegeBackend.valueOf(it.uppercase()) },
+                    value.optString("actualBackend").takeIf { it.isNotEmpty() && it != "null" }
+                        ?.let { PrivilegeBackend.valueOf(it.uppercase()) })
             }
         }
         val aggregates = mutableListOf<AggregateRecord>()

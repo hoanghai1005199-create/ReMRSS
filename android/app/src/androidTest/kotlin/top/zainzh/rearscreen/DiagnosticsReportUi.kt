@@ -13,8 +13,14 @@ class DiagnosticsReportUi(
     private val activity: Activity,
 ) {
     fun openDiagnostics() {
-        clickDescription(NativeStrings.get(activity, "nav_settings"))
-        clickText(NativeStrings.get(activity, "diagnostics"))
+        val diagnostics = NativeStrings.get(activity, "diagnostics")
+        val visibleDiagnostics = find(diagnostics, byDescription = false)
+        if (visibleDiagnostics != null && hasClickableAncestor(visibleDiagnostics)) {
+            click(visibleDiagnostics)
+        } else {
+            clickDescription(NativeStrings.get(activity, "nav_settings"))
+            clickText(diagnostics)
+        }
         waitForText(activity.getString(R.string.compat_copy))
     }
 

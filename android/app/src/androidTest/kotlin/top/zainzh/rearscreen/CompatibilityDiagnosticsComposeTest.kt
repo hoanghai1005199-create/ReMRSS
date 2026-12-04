@@ -62,12 +62,30 @@ class CompatibilityDiagnosticsComposeTest {
         assertEquals(400, safe.getJSONObject("display").getJSONArray("displays").getJSONObject(0).getInt("width"))
         assertEquals(0, safe.getJSONObject("input").getJSONArray("devices").getJSONObject(0).getInt("xmin"))
         assertFalse(safe.has("serviceUid"))
+        assertFalse(safe.getBoolean("serviceUidAvailable"))
         assertFalse(safe.getJSONObject("inputProxy").has("id"))
         assertFalse(safe.getJSONObject("inputProxy").has("node"))
         assertEquals(4, safe.getJSONObject("inputProxy").getInt("events"))
         assertEquals(1, safe.getJSONArray("launchers").length())
         assertEquals("1234567890000 scene_launch", safe.getJSONArray("events").getString(0))
         assertTrue(safe.getJSONArray("knownGaps").length() > 0)
+    }
+
+    @Test fun legacySnapshotKeepsOnlySupportedPublicServiceIdentities() {
+        for (uid in listOf(0, 2000)) {
+            val projected = CompatibilityDiagnosticsExport.project(JSONObject().put("serviceUid", uid))
+            assertEquals(uid, projected.getInt("serviceUid"))
+            assertFalse(projected.has("serviceUidAvailable"))
+        }
+        for (uid in listOf(1000, 12345, -1)) {
+            val projected = CompatibilityDiagnosticsExport.project(JSONObject().put("serviceUid", uid))
+            assertFalse(projected.has("serviceUid"))
+            assertFalse(projected.getBoolean("serviceUidAvailable"))
+        }
+        val nonIntegral = CompatibilityDiagnosticsExport.project(JSONObject().put("serviceUid", 2000.5))
+        assertFalse(nonIntegral.has("serviceUid"))
+        assertFalse(nonIntegral.getBoolean("serviceUidAvailable"))
+        assertFalse(CompatibilityDiagnosticsExport.project(JSONObject()).has("serviceUidAvailable"))
     }
 
     @Test fun recordsPersistExpireAndProtectKeyWallpaperFailureAtCapacity() { runBlocking {
@@ -177,6 +195,41 @@ class CompatibilityDiagnosticsComposeTest {
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation(), compose.activity,
         ).openDiagnostics()
     }
+
+    private fun requestShizukuUnavailableEvidence(): JSONObject {
+        val switched = java.util.concurrent.CountDownLatch(1)
+        val switchError = java.util.concurrent.atomic.AtomicReference<String>()
+        TaskServiceManager.switchMode(compose.activity, PrivilegeMode.SHIZUKU) { error ->
+            switchError.set(error)
+            switched.countDown()
+        }
+        assertTrue("TaskService backend switch did not finish", switched.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        assertNull(switchError.get())
+
+        val startedAt = System.currentTimeMillis()
+        TaskServiceManager.requestConnection(compose.activity)
+        compose.waitUntil(10_000) {
+            val records = FailureDiagnostics.report(compose.activity).getJSONArray("records")
+            (0 until records.length()).any { index ->
+                val record = records.getJSONObject(index)
+                record.optLong("timestampMs") >= startedAt
+                    && record.optString("feature") == "privilege"
+                    && record.optString("selectedBackend") == "shizuku"
+                    && record.optString("outcome") in setOf("failed", "rejected")
+            }
+        }
+        val records = FailureDiagnostics.report(compose.activity).getJSONArray("records")
+        return (0 until records.length()).map(records::getJSONObject).first { record ->
+            record.optLong("timestampMs") >= startedAt
+                && record.optString("feature") == "privilege"
+                && record.optString("selectedBackend") == "shizuku"
+                && record.optString("outcome") in setOf("failed", "rejected")
+        }.also { record ->
+            assertTrue(record.getString("reason") in setOf("authorization_required", "backend_unavailable"))
+            assertFalse(record.has("actualBackend"))
+        }
+    }
+
     @Test fun reportSurvivesRecreationAndCanBeCopiedWithoutShizuku() {
         val operationId = "00000000-0000-0000-0000-000000000003"
         rejectUnsupportedCarrier(operationId)
@@ -221,6 +274,8 @@ class CompatibilityDiagnosticsComposeTest {
         // report is still obtained only through the existing share UI and FileProvider URI.
         val operationId = "00000000-0000-0000-0000-000000000001"
         rejectUnsupportedCarrier(operationId)
+        val privilegeFailure = requestShizukuUnavailableEvidence()
+        val privilegeOperation = privilegeFailure.getString("operationId")
         openReport()
         val sharedReport = DiagnosticsReportUi(
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation(), compose.activity,
@@ -238,6 +293,12 @@ class CompatibilityDiagnosticsComposeTest {
         assertEquals("unsupported_archive", failure.getString("reason"))
         assertTrue((0 until failure.getJSONArray("evidence").length())
             .map(failure.getJSONArray("evidence")::getString).contains("source_not_written"))
+        val privilege = (0 until events.length()).map(events::getJSONObject)
+            .first { it.getString("operationId") == privilegeOperation }
+        assertEquals("privilege", privilege.getString("feature"))
+        assertEquals("shizuku", privilege.getString("selectedBackend"))
+        assertEquals(privilegeFailure.getString("reason"), privilege.getString("reason"))
+        assertFalse(privilege.has("actualBackend"))
         assertFalse(sharedReport.toString().contains("/storage/emulated/0/Android/data"))
         assertEquals(BuildConfig.VERSION_NAME, sharedReport.getString("version"))
     }

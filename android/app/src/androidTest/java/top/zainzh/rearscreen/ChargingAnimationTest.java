@@ -57,6 +57,7 @@ public class ChargingAnimationTest {
     private final AtomicInteger wakeups = new AtomicInteger();
     private volatile String launchCommand;
     private volatile boolean shellOnMain;
+    private java.io.File diagnosticsDirectory;
 
     @BeforeClass public static void prepareShell() throws Exception {
         instrumentation.getUiAutomation().adoptShellPermissionIdentity();
@@ -121,6 +122,10 @@ public class ChargingAnimationTest {
             else if (value instanceof java.util.Set) edit.putStringSet(key, (java.util.Set<String>) value);
         }
         edit.commit();
+        if (diagnosticsDirectory != null) {
+            new java.io.File(diagnosticsDirectory, "feature-diagnostics.json").delete();
+            diagnosticsDirectory.delete();
+        }
     }
 
     @Test public void mainPlaceholderInitializesAfterMovingToRearAndUpdatesBattery() throws Exception {
@@ -209,6 +214,42 @@ public class ChargingAnimationTest {
         assertEquals(RearAnimationManager.AnimationType.NOTIFICATION, RearAnimationManager.getCurrentAnimation());
     }
 
+    @Test public void disabledDuplicateIsAggregatedAndReenabledConnectionCanStart() throws Exception {
+        Context isolatedContext = newDiagnosticsContext();
+        prepareService(fakeService(null, true), isolatedContext);
+        prefs.edit().putBoolean("charging_animation_enabled", false).commit();
+
+        power(Intent.ACTION_POWER_CONNECTED);
+
+        await(() -> {
+            org.json.JSONArray records = FailureDiagnostics.report(isolatedContext).optJSONArray("records");
+            if (records == null) return false;
+            for (int index = 0; index < records.length(); index++) {
+                org.json.JSONObject record = records.optJSONObject(index);
+                if (record != null && "charging".equals(record.optString("feature"))) {
+                    return "background".equals(record.optString("entry"))
+                            && "triggered".equals(record.optString("stage"))
+                            && "skipped".equals(record.optString("outcome"))
+                            && "policy_disabled".equals(record.optString("reason"));
+                }
+            }
+            return false;
+        }, 3000);
+        assertEquals(0, starts.get());
+        assertEquals(RearAnimationManager.AnimationType.NONE, RearAnimationManager.getCurrentAnimation());
+        power(Intent.ACTION_POWER_CONNECTED);
+        await(() -> chargingAggregateCount(isolatedContext, "policy_disabled") == 1, 3000);
+        assertEquals(1, FailureDiagnostics.report(isolatedContext).getJSONArray("records").length());
+
+        prefs.edit().putBoolean("charging_animation_enabled", true).commit();
+        BroadcastReceiver settingsReceiver = (BroadcastReceiver) get(service, "settingsReceiver");
+        instrumentation.runOnMainSync(() -> settingsReceiver.onReceive(context,
+                new Intent(BuildConfig.APPLICATION_ID + ".RELOAD_CHARGING_SETTINGS")));
+        power(Intent.ACTION_POWER_CONNECTED);
+        await(() -> starts.get() == 1, 3000);
+        assertTrue(ChargingService.isRequestActive((Long) get(get(service, "activeRequest"), "id")));
+    }
+
     @Test public void waitingForShizukuThenUnplugNeverLaunchesLate() throws Exception {
         prepareService(null);
         power(Intent.ACTION_POWER_CONNECTED);
@@ -220,31 +261,71 @@ public class ChargingAnimationTest {
         assertEquals(RearAnimationManager.AnimationType.NONE, RearAnimationManager.getCurrentAnimation());
     }
 
+    @Test public void serviceTimeoutRemainsUnconfirmedInPersistedChargingReport() throws Exception {
+        diagnosticsDirectory = new java.io.File(context.getCacheDir(),
+                "charging-diagnostics-" + java.util.UUID.randomUUID());
+        assertTrue(diagnosticsDirectory.mkdirs());
+        Context isolatedContext = new android.content.ContextWrapper(context) {
+            @Override public java.io.File getNoBackupFilesDir() { return diagnosticsDirectory; }
+        };
+        service = new AttachedService(isolatedContext);
+        set(service, "prefs", prefs);
+        set(service, "taskService", null);
+        set(null, ChargingService.class, "instance", service);
+
+        power(Intent.ACTION_POWER_CONNECTED);
+
+        await(() -> {
+            org.json.JSONArray records = FailureDiagnostics.report(isolatedContext).optJSONArray("records");
+            if (records == null) return false;
+            for (int index = 0; index < records.length(); index++) {
+                org.json.JSONObject record = records.optJSONObject(index);
+                if (record != null && "charging".equals(record.optString("feature"))) {
+                    return "start".equals(record.optString("stage"))
+                            && "unconfirmed".equals(record.optString("outcome"))
+                            && "timeout".equals(record.optString("reason"));
+                }
+            }
+            return false;
+        }, 7000);
+        assertEquals(RearAnimationManager.AnimationType.NONE, RearAnimationManager.getCurrentAnimation());
+        assertEquals(0, starts.get());
+    }
+
     @Test public void disconnectDuringShellCancelsLaunchAndRestoresLauncher() throws Exception {
         CountDownLatch entered = new CountDownLatch(1);
         release = new CountDownLatch(1);
+        Context isolatedContext = newDiagnosticsContext();
         prepareService(fakeService(() -> {
             entered.countDown();
             try { assertTrue(release.await(5, TimeUnit.SECONDS)); }
             catch (InterruptedException e) { throw new AssertionError(e); }
-        }, true));
+        }, true), isolatedContext);
         power(Intent.ACTION_POWER_CONNECTED);
         assertTrue("Launch must execute off the main thread", entered.await(3, TimeUnit.SECONDS));
+        String operationId = (String) get(get(service, "activeRequest"), "operationId");
         power(Intent.ACTION_POWER_DISCONNECTED); // 主线程仍能立即处理拔线
         release.countDown();
         await(() -> restores.get() == 1, 3000);
         assertEquals(0, starts.get());
+        await(() -> hasChargingRecord(isolatedContext, operationId, "stop", "skipped"), 3000);
+        assertEquals("charging_disconnected", chargingReason(isolatedContext, operationId));
         assertFalse(shellOnMain);
     }
 
     @Test public void directLaunchVerifiesDisplayAndFailedLaunchRestoresLauncher() throws Exception {
-        prepareService(fakeService(null, false));
+        Context isolatedContext = newDiagnosticsContext();
+        prepareService(fakeService(null, false), isolatedContext);
         power(Intent.ACTION_POWER_CONNECTED);
         await(() -> restores.get() == 1, 3000);
         assertEquals(1, starts.get());
         assertTrue(launchCommand, launchCommand.contains("am start --display 1"));
         assertTrue(launchCommand, launchCommand.contains("--el chargingRequestId"));
         assertEquals(RearAnimationManager.AnimationType.NONE, RearAnimationManager.getCurrentAnimation());
+        Object request = get(service, "activeRequest");
+        String operationId = (String) get(request, "operationId");
+        await(() -> hasChargingRecord(isolatedContext, operationId, "start", "failed"), 3000);
+        assertEquals("unknown", chargingReason(isolatedContext, operationId));
         assertFalse(shellOnMain);
     }
 
@@ -275,7 +356,8 @@ public class ChargingAnimationTest {
 
     @Test public void successfulLaunchAndDuplicateBroadcastOnlyStartOnce() throws Exception {
         prefs.edit().putBoolean("charging_always_on_enabled", false).commit();
-        prepareService(fakeService(null, true));
+        Context isolatedContext = newDiagnosticsContext();
+        prepareService(fakeService(null, true), isolatedContext);
         power(Intent.ACTION_POWER_CONNECTED);
         await(() -> starts.get() == 1, 3000);
         Thread.sleep(200);
@@ -283,7 +365,23 @@ public class ChargingAnimationTest {
         Thread.sleep(200);
         assertEquals(1, starts.get());
         assertEquals(0, restores.get());
-        assertTrue(ChargingService.isRequestActive((Long) get(get(service, "activeRequest"), "id")));
+        await(() -> chargingAggregateCount(isolatedContext, "duplicate_trigger") == 2, 3000);
+        Object request = get(service, "activeRequest");
+        long requestId = (Long) get(request, "id");
+        String operationId = (String) get(request, "operationId");
+        assertTrue(ChargingService.isRequestActive(requestId));
+        await(() -> hasChargingRecord(isolatedContext, operationId, "start", "unconfirmed"), 3000);
+        Instrumentation.ActivityMonitor monitor = instrumentation.addMonitor(FixtureChargingActivity.class.getName(), null, false);
+        try {
+            startActivity(1, 77, requestId);
+            activity = (RearScreenChargingActivity) monitor.waitForActivityWithTimeout(5000);
+            assertNotNull(activity);
+        } finally { instrumentation.removeMonitor(monitor); }
+        await(() -> hasChargingRecord(isolatedContext, operationId, "render", "completed"), 3000);
+        send("FINISH_CHARGING_ANIMATION", requestId);
+        await(activity::isDestroyed, 3000);
+        await(() -> hasChargingRecord(isolatedContext, operationId, "stop", "completed"), 3000);
+        assertTrue(chargingEvidence(isolatedContext, operationId).contains("content_draw_traversal_observed"));
         assertFalse(shellOnMain);
     }
 
@@ -394,11 +492,17 @@ public class ChargingAnimationTest {
     }
 
     private void startActivity(int display, int level) {
+        startActivity(display, level, 0);
+    }
+
+    private void startActivity(int display, int level, long requestId) {
         ActivityOptions options = ActivityOptions.makeBasic();
         options.setLaunchDisplayId(display == 1 ? rearDisplayId : 0);
-        context.startActivity(new Intent(context, FixtureChargingActivity.class)
+        Intent intent = new Intent(context, FixtureChargingActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("batteryLevel", level)
-                .putExtra("fixtureRearDisplayId", rearDisplayId), options.toBundle());
+                .putExtra("fixtureRearDisplayId", rearDisplayId);
+        if (requestId != 0) intent.putExtra(RearScreenChargingActivity.EXTRA_REQUEST_ID, requestId);
+        context.startActivity(intent, options.toBundle());
     }
 
     private void send(String action, long id) {
@@ -408,13 +512,79 @@ public class ChargingAnimationTest {
 
     private static class AttachedService extends ChargingService {
         AttachedService() { attachBaseContext(context); }
+        AttachedService(Context base) { attachBaseContext(base); }
     }
 
     private void prepareService(ITaskService fake) throws Exception {
-        service = new AttachedService();
+        prepareService(fake, context);
+    }
+
+    private void prepareService(ITaskService fake, Context base) throws Exception {
+        service = new AttachedService(base);
         set(service, "prefs", prefs);
         set(service, "taskService", fake);
         set(null, ChargingService.class, "instance", service);
+    }
+
+    private Context newDiagnosticsContext() {
+        diagnosticsDirectory = new java.io.File(context.getCacheDir(),
+                "charging-diagnostics-" + java.util.UUID.randomUUID());
+        assertTrue(diagnosticsDirectory.mkdirs());
+        return new android.content.ContextWrapper(context) {
+            @Override public java.io.File getNoBackupFilesDir() { return diagnosticsDirectory; }
+        };
+    }
+
+    private static boolean hasChargingRecord(Context context, String operationId, String stage, String outcome) {
+        org.json.JSONArray records = FailureDiagnostics.report(context).optJSONArray("records");
+        if (records == null) return false;
+        for (int index = 0; index < records.length(); index++) {
+            org.json.JSONObject record = records.optJSONObject(index);
+            if (record != null && operationId.equals(record.optString("operationId"))) {
+                return stage.equals(record.optString("stage")) && outcome.equals(record.optString("outcome"));
+            }
+        }
+        return false;
+    }
+
+    private static int chargingAggregateCount(Context context, String reason) {
+        org.json.JSONArray aggregates = FailureDiagnostics.report(context).optJSONArray("aggregates");
+        if (aggregates == null) return 0;
+        for (int index = 0; index < aggregates.length(); index++) {
+            org.json.JSONObject aggregate = aggregates.optJSONObject(index);
+            if (aggregate != null && "charging".equals(aggregate.optString("feature"))
+                    && reason.equals(aggregate.optString("reason"))) {
+                return aggregate.optInt("count");
+            }
+        }
+        return 0;
+    }
+
+    private static java.util.Set<String> chargingEvidence(Context context, String operationId) {
+        org.json.JSONArray records = FailureDiagnostics.report(context).optJSONArray("records");
+        if (records == null) return java.util.Collections.emptySet();
+        for (int index = 0; index < records.length(); index++) {
+            org.json.JSONObject record = records.optJSONObject(index);
+            if (record == null || !operationId.equals(record.optString("operationId"))) continue;
+            org.json.JSONArray evidence = record.optJSONArray("evidence");
+            if (evidence == null) return java.util.Collections.emptySet();
+            java.util.Set<String> values = new java.util.HashSet<>();
+            for (int evidenceIndex = 0; evidenceIndex < evidence.length(); evidenceIndex++)
+                values.add(evidence.optString(evidenceIndex));
+            return values;
+        }
+        return java.util.Collections.emptySet();
+    }
+
+    private static String chargingReason(Context context, String operationId) {
+        org.json.JSONArray records = FailureDiagnostics.report(context).optJSONArray("records");
+        if (records == null) return "";
+        for (int index = 0; index < records.length(); index++) {
+            org.json.JSONObject record = records.optJSONObject(index);
+            if (record != null && operationId.equals(record.optString("operationId")))
+                return record.optString("reason");
+        }
+        return "";
     }
 
     private ITaskService fakeService(Runnable beforeStop, boolean success) {
