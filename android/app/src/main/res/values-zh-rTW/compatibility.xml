@@ -24,4 +24,6 @@
     <string name="compat_record_feature_recording">錄影</string>
     <string name="compat_record_feature_mod">模組</string>
     <string name="compat_record_feature_update">更新</string>
+    <string name="compat_record_feature_privilege">特權存取</string>
+    <string name="compat_record_feature_unknown">其他</string>
 </resources>

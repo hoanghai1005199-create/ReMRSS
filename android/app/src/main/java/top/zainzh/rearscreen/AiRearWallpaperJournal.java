@@ -11,12 +11,16 @@ import java.nio.file.StandardCopyOption;
 
 /** One reversible app-private installation. A committed journal survives task/service death. */
 final class AiRearWallpaperJournal {
+    static final class BackupIncompleteException extends IOException {
+        BackupIncompleteException() { super("WALLPAPER_BACKUP_INCOMPLETE"); }
+    }
     interface Renderer {
         void render(File original, OutputStream destination) throws IOException;
     }
 
     interface Store {
         void readArchive(String id, File destination) throws IOException;
+        default void backupPublished() { }
         void replaceArchive(String id, File expected, File candidate) throws IOException;
         boolean restoreArchive(String id, File applied, File original) throws IOException;
         default void readOriginalForAdoption(String id, String ticket, File destination) throws IOException {
@@ -47,10 +51,10 @@ final class AiRearWallpaperJournal {
         if (!active.isDirectory()) return null;
         File idFile = new File(active, "slot");
         if (!idFile.isFile() || idFile.length() < 1 || idFile.length() > 96)
-            throw new IOException("WALLPAPER_BACKUP_INCOMPLETE");
+            throw new BackupIncompleteException();
         String id = new String(Files.readAllBytes(idFile.toPath()), java.nio.charset.StandardCharsets.US_ASCII);
         if (!AiRearWallpaperFiles.validId(id) || !new File(active, "original.zip").isFile() || !new File(active, "replacement.zip").isFile())
-            throw new IOException("WALLPAPER_BACKUP_INCOMPLETE");
+            throw new BackupIncompleteException();
         return id;
     }
 
@@ -94,6 +98,7 @@ final class AiRearWallpaperJournal {
             }
             // Publish backup before crossing the device write boundary. The caller may lose the reply.
             Files.move(stage.toPath(), active().toPath(), StandardCopyOption.ATOMIC_MOVE);
+            store.backupPublished();
             if (ticket == null) store.replaceArchive(id, original(), candidate());
             else {
                 String rejection = store.adoptArchive(id, ticket, original(), candidate());

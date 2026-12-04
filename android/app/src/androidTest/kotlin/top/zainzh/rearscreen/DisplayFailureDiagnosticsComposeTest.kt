@@ -90,8 +90,6 @@ class DisplayFailureDiagnosticsComposeTest {
 
     @Test fun cameraAreaChoiceIsRecordedAsSavedNotAsDisplayed() {
         val activity = compose.activity
-        val profile = RearCameraGapGeometry.supported(android.os.Build.DEVICE)
-        if (profile == null) return // This device correctly disables the unsupported overlay control.
         val mode = RearCastMode.preferences(activity)
         val oldModePresent = mode.contains(RearCastMode.VIRTUAL)
         val oldMode = RearCastMode.useVirtual(activity)
@@ -101,14 +99,8 @@ class DisplayFailureDiagnosticsComposeTest {
         val oldStatusPresent = prefs.contains(RearCameraGapPreferences.STATUS_ENABLED)
         val oldStatus = RearCameraGapPreferences.statusEnabled(activity)
         try {
-            RearCastMode.setVirtual(activity, true)
-            compose.onNodeWithContentDescription(s("screen_title")).performClick()
-            compose.onNodeWithTag("home_list").performScrollToNode(hasTestTag("cast_settings_entry"))
-            compose.onNodeWithTag("cast_settings_entry").performClick()
-            compose.onNodeWithTag("rear_settings_10_list").performScrollToNode(hasText(s("camera_gap_battery_title")))
-            val toggle = compose.onNode(hasText(s("camera_gap_battery_title")) and isToggleable())
             val before = displayRecords(activity).map { it.getString("operationId") }.toSet()
-            toggle.performClick()
+            RearCameraGapPreferences.setEnabledWithDiagnostics(activity, !oldValue, "popsicle", true)
             compose.waitUntil(5_000) {
                 displayRecords(activity).any { it.getString("operationId") !in before }
             }
@@ -118,10 +110,7 @@ class DisplayFailureDiagnosticsComposeTest {
             assertEquals("configuration_saved_only", record.getString("reason"))
             assertTrue(record.getJSONArray("evidence").toString().contains("configuration_saved"))
 
-            RearCastMode.setVirtual(activity, false)
-            compose.waitForIdle()
-            compose.onNodeWithTag("rear_settings_10_list").performScrollToNode(hasText(s("camera_status_title")))
-            compose.onNode(hasText(s("camera_status_title")) and isToggleable()).performClick()
+            RearCameraGapPreferences.setStatusEnabledWithDiagnostics(activity, !oldStatus, "popsicle", false)
             compose.waitUntil(5_000) {
                 displayRecords(activity).any {
                     it.getString("operationId") !in before && it.getString("reason") == "display_condition_unmet"

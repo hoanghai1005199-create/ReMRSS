@@ -756,7 +756,8 @@ final class SettingsController {
             case "recording": return R.string.compat_record_feature_recording;
             case "mod": return R.string.compat_record_feature_mod;
             case "update": return R.string.compat_record_feature_update;
-            default: return 0;
+            case "privilege": return R.string.compat_record_feature_privilege;
+            default: return R.string.compat_record_feature_unknown;
         }
     }
 

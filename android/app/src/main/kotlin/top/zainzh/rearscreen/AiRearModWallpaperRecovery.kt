@@ -86,7 +86,8 @@ internal object AiRearModWallpaperRecovery {
                         } else {
                             FailureDiagnostics.recordWallpaperTransaction(context, operationId,
                                 FailureDiagnostics.Entry.MOD_INSTALLER, restoring = true, connection = connection,
-                                succeeded = false, readBackConfirmed = false)
+                                succeeded = false, readBackConfirmed = false,
+                                backupIncomplete = FailureDiagnostics.wallpaperBackupIncomplete(failure))
                         }
                         throw failure
                     }

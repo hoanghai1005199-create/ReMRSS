@@ -86,8 +86,7 @@ final class CompatibilityDiagnosticsExport {
                 JSONObject item = new JSONObject();
                 for (String key : new String[]{"id", "type", "width", "height", "rotation", "density", "state", "flags"})
                     copyNumber(row, item, key);
-                String name = row.optString("name", "");
-                if (SAFE_NAME.matcher(name).matches()) item.put("name", name);
+                // User-controlled display names can identify owners even when alphanumeric.
                 String cutout = row.optString("cutout", "");
                 if (SAFE_CUTOUT.matcher(cutout).matches()) item.put("cutout", cutout);
                 safe.put(item);

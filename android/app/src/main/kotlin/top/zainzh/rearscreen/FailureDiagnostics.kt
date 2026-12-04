@@ -125,6 +125,10 @@ internal object FailureDiagnostics {
             .filterIsInstance<AiRearWallpaperArchive.UnsupportedFormat>()
             .firstOrNull()
 
+    fun wallpaperBackupIncomplete(failure: Throwable): Boolean =
+        generateSequence(failure as Throwable?) { it.cause }
+            .take(8).any { it is AiRearWallpaperJournal.BackupIncompleteException }
+
     /** Records only the journal's typed result and explicit store replies, never exception text. */
     fun recordWallpaperTransaction(
         context: Context,
@@ -135,6 +139,7 @@ internal object FailureDiagnostics {
         succeeded: Boolean,
         readBackConfirmed: Boolean,
         unsupportedArchive: Boolean = false,
+        backupIncomplete: Boolean = false,
     ) {
         val stage: Stage
         val outcome: Outcome
@@ -144,6 +149,16 @@ internal object FailureDiagnostics {
                 stage = Stage.CANDIDATE_FORMAT_VALIDATION
                 outcome = Outcome.REJECTED
                 reason = Reason.UNSUPPORTED_ARCHIVE
+            }
+            connection.writePermissionDenied -> {
+                stage = if (restoring) Stage.RESTORE else Stage.WRITE
+                outcome = Outcome.REJECTED
+                reason = Reason.PERMISSION_DENIED
+            }
+            backupIncomplete -> {
+                stage = Stage.BACKUP
+                outcome = Outcome.FAILED
+                reason = Reason.BACKUP_INCOMPLETE
             }
             connection.restoreConflict -> {
                 stage = Stage.RESTORE
@@ -180,7 +195,8 @@ internal object FailureDiagnostics {
             if (connection.backupConfirmed || (restoring && readBackConfirmed)) add(Evidence.BACKUP_CONFIRMED)
             if (connection.writeConfirmed) add(Evidence.WRITE_CONFIRMED)
             if (readBackConfirmed) add(Evidence.READ_BACK_CONFIRMED)
-            if (unsupportedArchive || connection.adoptionRejected || (!restoring && !connection.writeRequested))
+            if (unsupportedArchive || connection.writePermissionDenied || connection.adoptionRejected
+                || (!restoring && !connection.writeRequested))
                 add(Evidence.SOURCE_NOT_WRITTEN)
         }
         record(context, Record(operationId, System.currentTimeMillis(), Feature.WALLPAPER,

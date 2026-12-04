@@ -44,6 +44,7 @@ class CompatibilityDiagnosticsComposeTest {
             .put("display", JSONObject().put("selectedId", 7).put("selectedUnique", "local:display-secret")
                 .put("reason", "secondary_internal_panel")
                 .put("displays", org.json.JSONArray().put(JSONObject().put("id", 7).put("width", 400)
+                    .put("name", "Owner Alice")
                     .put("height", 600).put("unique", "local:display-secret").put("name", "Rear Panel"))))
             .put("input", JSONObject().put("devices", org.json.JSONArray().put(JSONObject()
                 .put("path", "/dev/input/event-secret").put("name", "serial-secret")
@@ -69,6 +70,7 @@ class CompatibilityDiagnosticsComposeTest {
         assertEquals("not_queried: blocked private API on Android 16+", safe.getString("moveRootTaskTransactionError"))
         assertEquals(7, safe.getJSONObject("display").getInt("selectedId"))
         assertEquals(400, safe.getJSONObject("display").getJSONArray("displays").getJSONObject(0).getInt("width"))
+        assertFalse(safe.getJSONObject("display").getJSONArray("displays").getJSONObject(0).has("name"))
         assertEquals(0, safe.getJSONObject("input").getJSONArray("devices").getJSONObject(0).getInt("xmin"))
         assertFalse(safe.has("serviceUid"))
         assertFalse(safe.getBoolean("serviceUidAvailable"))
@@ -128,6 +130,9 @@ class CompatibilityDiagnosticsComposeTest {
                 FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Reason.RESOURCE_BUSY, now)
             FailureDiagnostics.aggregate(context, FailureDiagnostics.Feature.NOTIFICATION,
                 FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Reason.RESOURCE_BUSY, now + 1)
+            FailureDiagnostics.aggregate(context, FailureDiagnostics.Feature.NOTIFICATION,
+                FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Reason.CAPSULE_ROUTED,
+                now, 250)
             FailureDiagnostics.record(context, FailureDiagnostics.Record(
                 "00000000-0000-0000-0000-000000000005", now - 73L * 60 * 60 * 1000,
                 FailureDiagnostics.Feature.WALLPAPER, FailureDiagnostics.Entry.WALLPAPER_STUDIO,
@@ -166,8 +171,11 @@ class CompatibilityDiagnosticsComposeTest {
             .first { it.getString("operationId") == priorVersionId }
         assertEquals("3.9.0", priorVersion.getString("appVersion"))
         val grouped = report.getJSONArray("aggregates")
-        assertEquals(1, grouped.length())
-        assertEquals(2, grouped.getJSONObject(0).getInt("count"))
+        assertEquals(2, grouped.length())
+        assertEquals(2, (0 until grouped.length()).map(grouped::getJSONObject)
+            .single { it.getString("reason") == "resource_busy" }.getInt("count"))
+        assertEquals(250, (0 until grouped.length()).map(grouped::getJSONObject)
+            .single { it.getString("reason") == "capsule_routed" }.getInt("count"))
         val expiredReport = FailureDiagnostics.report(reopenedContext, now + 73L * 60 * 60 * 1000)
         assertEquals(0, expiredReport.getJSONArray("records").length())
         assertEquals(0, expiredReport.getJSONArray("aggregates").length())

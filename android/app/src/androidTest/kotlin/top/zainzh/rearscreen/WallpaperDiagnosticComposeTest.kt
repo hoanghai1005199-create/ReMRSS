@@ -43,9 +43,13 @@ class WallpaperDiagnosticComposeTest {
         val edit = archive("outside-edit")
         val lostReplySlot = "lost-reply"
         val conflictSlot = "restore-conflict"
+        val deniedSlot = "permission-denied"
+        val invalidSlot = "invalid-format"
         val themeManagerRoot = File(root, "theme-manager")
         createSlot(themeManagerRoot, lostReplySlot, initial)
         createSlot(themeManagerRoot, conflictSlot, initial)
+        createSlot(themeManagerRoot, deniedSlot, initial)
+        createSlot(themeManagerRoot, invalidSlot, "not-a-zip".toByteArray())
         val service = FakeWallpaperService(files)
         val viewport = AiRearWallpaperArchive.Viewport(976, 596, 296, 12, 0, 10)
         val component = "example.app/example.app.MainActivity"
@@ -85,12 +89,39 @@ class WallpaperDiagnosticComposeTest {
             // The fake service performed the atomic replace before dropping its reply.
         }
         assertTrue(lostConnection.writeRequested)
+        assertTrue("backup evidence begins only after the journal is atomically published", lostConnection.backupConfirmed)
         assertFalse("the lost reply cannot be upgraded to a confirmed write", lostConnection.writeConfirmed)
         FailureDiagnostics.recordWallpaperTransaction(compose.activity.applicationContext, lostOperation,
             FailureDiagnostics.Entry.WALLPAPER_STUDIO, restoring = false, connection = lostConnection,
             succeeded = false, readBackConfirmed = false)
         assertEquals("diagnostic recording must not promote the lost reply to confirmed",
             AiRearWallpaperJournal.State.APPLIED, lostJournal.state())
+
+        val deniedOperation = UUID.randomUUID().toString()
+        val deniedConnection = AiRearWallpaperConnection(service) { true }
+        val deniedBefore = ByteArrayOutputStream().also { files.copy(deniedSlot, false, it) }.toByteArray()
+        service.denyNextWrite = true
+        try {
+            AiRearWallpaperJournal(File(root, "denied-journal"), deniedConnection).apply(deniedSlot, renderer)
+            throw AssertionError("the fake service must reject before writing")
+        } catch (_: SecurityException) { }
+        assertTrue(deniedConnection.writePermissionDenied)
+        assertTrue(deniedConnection.backupConfirmed)
+        assertArrayEquals(deniedBefore, ByteArrayOutputStream().also { files.copy(deniedSlot, false, it) }.toByteArray())
+        FailureDiagnostics.recordWallpaperTransaction(compose.activity.applicationContext, deniedOperation,
+            FailureDiagnostics.Entry.WALLPAPER_STUDIO, restoring = false, connection = deniedConnection,
+            succeeded = false, readBackConfirmed = false)
+
+        val invalidOperation = UUID.randomUUID().toString()
+        val invalidConnection = AiRearWallpaperConnection(service) { true }
+        try {
+            AiRearWallpaperJournal(File(root, "invalid-journal"), invalidConnection).apply(invalidSlot, renderer)
+            throw AssertionError("the invalid source must fail archive validation before journal publication")
+        } catch (_: AiRearWallpaperArchive.UnsupportedFormat) { }
+        assertFalse(invalidConnection.backupConfirmed)
+        FailureDiagnostics.recordWallpaperTransaction(compose.activity.applicationContext, invalidOperation,
+            FailureDiagnostics.Entry.WALLPAPER_STUDIO, restoring = false, connection = invalidConnection,
+            succeeded = false, readBackConfirmed = false, unsupportedArchive = true)
 
         openReport()
         compose.onNodeWithText(compose.activity.getString(R.string.compat_share)).assertIsDisplayed().performClick()
@@ -106,6 +137,16 @@ class WallpaperDiagnosticComposeTest {
 
         val lost = (0 until records.length()).map(records::getJSONObject)
             .first { it.getString("operationId") == lostOperation }
+        val denied = (0 until records.length()).map(records::getJSONObject)
+            .first { it.getString("operationId") == deniedOperation }
+        assertEquals("permission_denied", denied.getString("reason"))
+        assertEquals("rejected", denied.getString("outcome"))
+        assertTrue((0 until denied.getJSONArray("evidence").length())
+            .map(denied.getJSONArray("evidence")::getString).contains("source_not_written"))
+        val invalid = (0 until records.length()).map(records::getJSONObject)
+            .first { it.getString("operationId") == invalidOperation }
+        assertFalse((0 until invalid.getJSONArray("evidence").length())
+            .map(invalid.getJSONArray("evidence")::getString).contains("backup_confirmed"))
         assertEquals("write", lost.getString("stage"))
         assertEquals("unconfirmed", lost.getString("outcome"))
         assertTrue((0 until lost.getJSONArray("evidence").length())
@@ -164,6 +205,7 @@ class WallpaperDiagnosticComposeTest {
 
     private class FakeWallpaperService(private val files: AiRearWallpaperFiles) : ITaskService.Default() {
         var loseNextReplaceReply = false
+        var denyNextWrite = false
 
         override fun copyAiRearWallpaper(id: String, thumbnail: Boolean, destination: ParcelFileDescriptor): String {
             val output = FileOutputStream(destination.fileDescriptor)
@@ -177,6 +219,10 @@ class WallpaperDiagnosticComposeTest {
             original: ParcelFileDescriptor,
             replacement: ParcelFileDescriptor,
         ) {
+            if (denyNextWrite) {
+                denyNextWrite = false
+                throw SecurityException("permission denied")
+            }
             files.replace(id, FileInputStream(original.fileDescriptor), FileInputStream(replacement.fileDescriptor))
             if (loseNextReplaceReply) {
                 loseNextReplaceReply = false

@@ -24,4 +24,6 @@
     <string name="compat_record_feature_recording">recording</string>
     <string name="compat_record_feature_mod">modules</string>
     <string name="compat_record_feature_update">updates</string>
+    <string name="compat_record_feature_privilege">privilege access</string>
+    <string name="compat_record_feature_unknown">other</string>
 </resources>

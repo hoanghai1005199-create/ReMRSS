@@ -935,6 +935,7 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
             synchronized (VIRTUAL_SESSION_LOCK) { VIRTUAL_SESSION_LOCK.notifyAll(); }
             new Thread(() -> {
                 boolean stopConfirmed = false;
+                boolean recoveryConfirmed = false;
                 try {
                     if (remote != null) {
                         remote.stopRearVirtualCast(id);
@@ -947,15 +948,23 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
                 finally {
                     LegacyDisplayOccupancy.PhysicalReplacementJournal replacement =
                             LegacyDisplayOccupancy.physicalReplacementJournal(this);
-                    if (remote != null && replacement != null && replacement.getNewVirtual()
+                    if (replacement != null && replacement.getNewVirtual()
                             && id.equals(replacement.getNewSessionId())) {
-                        if (!ControlledPhysicalCastOperations.recoverPhysicalReplacement(this, remote))
-                            notifyControlledPhysicalRecovery(this, replacement.getOldTask(), replacement.getOldGeneration());
-                    }
+                        if (remote != null) {
+                            try {
+                                recoveryConfirmed = ControlledPhysicalCastOperations.recoverPhysicalReplacement(this, remote);
+                                if (!recoveryConfirmed)
+                                    notifyControlledPhysicalRecovery(this, replacement.getOldTask(), replacement.getOldGeneration());
+                            } catch (Exception recoveryFailure) {
+                                Log.w(TAG, "Virtual cast physical recovery", recoveryFailure);
+                            }
+                        }
+                    } else recoveryConfirmed = true;
                     unbindTaskService();
                 }
                 recordNotificationReturn(FailureDiagnostics.Stage.RESTORE,
-                        stopConfirmed ? FailureDiagnostics.Outcome.COMPLETED : FailureDiagnostics.Outcome.UNCONFIRMED,
+                        stopConfirmed && recoveryConfirmed ? FailureDiagnostics.Outcome.COMPLETED
+                                : stopConfirmed ? FailureDiagnostics.Outcome.PARTIAL : FailureDiagnostics.Outcome.UNCONFIRMED,
                         FailureDiagnostics.Reason.UNKNOWN, FailureDiagnostics.CastMode.VIRTUAL);
             }, "virtual-cast-stop").start();
             return;

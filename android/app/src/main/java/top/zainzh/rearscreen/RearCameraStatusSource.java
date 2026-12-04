@@ -37,7 +37,6 @@ final class RearCameraStatusSource implements AutoCloseable {
     };
     private final Runnable timeout = () -> {
         if (cancellation != null) {
-            aggregateFailure(FailureDiagnostics.Reason.TIMEOUT);
             cancellation.cancel(); cancellation = null; generation++;
             weather = null; emit();
         }
@@ -103,7 +102,6 @@ final class RearCameraStatusSource implements AutoCloseable {
                     break;
                 }
             } catch (RuntimeException error) {
-                if (!signal.isCanceled()) aggregateFailure(FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE);
                 if (BuildConfig.DEBUG) android.util.Log.i("RearCameraStatusProbe", "provider_error=" + error.getClass().getSimpleName());
             }
             if (snapshot == null && bridge != null && !signal.isCanceled()) {
@@ -112,11 +110,7 @@ final class RearCameraStatusSource implements AutoCloseable {
                     snapshot = RearWeatherSnapshot.parse(data.optString("temperature", null), data.optString("weather_type", null),
                             data.optString("publish_time", null), data.optString("temperature_unit", null));
                     if (BuildConfig.DEBUG) android.util.Log.i("RearCameraStatusProbe", "shizuku_weather=" + (snapshot != null));
-                } catch (Exception error) {
-                    aggregateFailure(error instanceof android.os.RemoteException
-                            ? FailureDiagnostics.Reason.SERVICE_DISCONNECTED
-                            : FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE);
-                }
+                } catch (Exception ignored) { /* Fallback failure is not a display capability failure. */ }
             }
             RearWeatherSnapshot result = snapshot;
             main.post(() -> {
@@ -131,10 +125,6 @@ final class RearCameraStatusSource implements AutoCloseable {
     private static String field(Cursor cursor, String name) {
         int index = cursor.getColumnIndex(name);
         return index < 0 || cursor.isNull(index) ? null : cursor.getString(index);
-    }
-    private void aggregateFailure(FailureDiagnostics.Reason reason) {
-        FailureDiagnostics.INSTANCE.aggregate(context, FailureDiagnostics.Feature.DISPLAY,
-                FailureDiagnostics.Entry.BACKGROUND, reason, System.currentTimeMillis());
     }
     void stop() {
         if (!active) return;

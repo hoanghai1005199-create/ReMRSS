@@ -16,6 +16,8 @@ internal class AiRearWallpaperConnection(
         private set
     var writeConfirmed = false
         private set
+    var writePermissionDenied = false
+        private set
     var adoptionRejected = false
         private set
     var adoptionRejectionReason = FailureDiagnostics.Reason.UNKNOWN
@@ -40,8 +42,9 @@ internal class AiRearWallpaperConnection(
 
     override fun readArchive(id: String, destination: File) {
         write(id, false, destination)
-        if (!writeRequested) backupConfirmed = true
     }
+
+    override fun backupPublished() { backupConfirmed = true }
 
     fun write(id: String, thumbnail: Boolean, destination: File): String =
         ParcelFileDescriptor.open(destination, ParcelFileDescriptor.MODE_CREATE or
@@ -68,7 +71,13 @@ internal class AiRearWallpaperConnection(
         return ParcelFileDescriptor.open(original, ParcelFileDescriptor.MODE_READ_ONLY).use { expected ->
             ParcelFileDescriptor.open(replacement, ParcelFileDescriptor.MODE_READ_ONLY).use { candidate ->
                 writeRequested = true
-                val rejection = remote.adoptAiRearWallpaper(id, ticket, expected, candidate)
+                val rejection = try {
+                    remote.adoptAiRearWallpaper(id, ticket, expected, candidate)
+                } catch (denied: SecurityException) {
+                    // TaskService enforces its caller permission before touching the source archive.
+                    writePermissionDenied = true
+                    throw denied
+                }
                 if (rejection.isEmpty()) {
                     writeConfirmed = true
                 } else {
@@ -90,7 +99,13 @@ internal class AiRearWallpaperConnection(
         ParcelFileDescriptor.open(original, ParcelFileDescriptor.MODE_READ_ONLY).use { expected ->
             ParcelFileDescriptor.open(replacement, ParcelFileDescriptor.MODE_READ_ONLY).use { candidate ->
                 writeRequested = true
-                remote.replaceAiRearWallpaper(id, expected, candidate)
+                try {
+                    remote.replaceAiRearWallpaper(id, expected, candidate)
+                } catch (denied: SecurityException) {
+                    // The service contract checks the caller before entering the write operation.
+                    writePermissionDenied = true
+                    throw denied
+                }
                 writeConfirmed = true
             }
         }
@@ -100,7 +115,12 @@ internal class AiRearWallpaperConnection(
         return ParcelFileDescriptor.open(applied, ParcelFileDescriptor.MODE_READ_ONLY).use { installed ->
             ParcelFileDescriptor.open(original, ParcelFileDescriptor.MODE_READ_ONLY).use { preimage ->
                 writeRequested = true
-                val restored = remote.restoreAiRearWallpaper(id, installed, preimage)
+                val restored = try {
+                    remote.restoreAiRearWallpaper(id, installed, preimage)
+                } catch (denied: SecurityException) {
+                    writePermissionDenied = true
+                    throw denied
+                }
                 if (restored) writeConfirmed = true else restoreConflict = true
                 restored
             }

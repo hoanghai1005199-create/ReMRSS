@@ -1094,11 +1094,7 @@ public class NotificationService extends NotificationListenerService {
         if (!RearAnimationManager.isAnimationPlaying() && RearCastNotification.offer(packageName, title, text,
                 android.os.SystemClock.elapsedRealtime(), prefs.getInt("notification_duration", 10),
                 prefs.getBoolean("notification_dark_mode", false), notificationKey, postTime)) {
-            queueNotificationRecord(new FailureDiagnostics.Record(java.util.UUID.randomUUID().toString(),
-                    System.currentTimeMillis(), FailureDiagnostics.Feature.NOTIFICATION,
-                    FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Stage.START,
-                    FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.CAPSULE_ROUTED,
-                    java.util.Collections.emptySet(), BuildConfig.VERSION_NAME));
+            queueNotificationDiagnostic(FailureDiagnostics.Reason.CAPSULE_ROUTED);
             return;
         }
         RearAnimationManager.Session session = RearAnimationManager.beginAnimation(RearAnimationManager.AnimationType.NOTIFICATION);
