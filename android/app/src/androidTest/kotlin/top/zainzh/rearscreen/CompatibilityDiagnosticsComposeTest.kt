@@ -63,12 +63,30 @@ class CompatibilityDiagnosticsComposeTest {
         assertEquals(400, safe.getJSONObject("display").getJSONArray("displays").getJSONObject(0).getInt("width"))
         assertEquals(0, safe.getJSONObject("input").getJSONArray("devices").getJSONObject(0).getInt("xmin"))
         assertFalse(safe.has("serviceUid"))
+        assertFalse(safe.getBoolean("serviceUidAvailable"))
         assertFalse(safe.getJSONObject("inputProxy").has("id"))
         assertFalse(safe.getJSONObject("inputProxy").has("node"))
         assertEquals(4, safe.getJSONObject("inputProxy").getInt("events"))
         assertEquals(1, safe.getJSONArray("launchers").length())
         assertEquals("1234567890000 scene_launch", safe.getJSONArray("events").getString(0))
         assertTrue(safe.getJSONArray("knownGaps").length() > 0)
+    }
+
+    @Test fun legacySnapshotKeepsOnlySupportedPublicServiceIdentities() {
+        for (uid in listOf(0, 2000)) {
+            val projected = CompatibilityDiagnosticsExport.project(JSONObject().put("serviceUid", uid))
+            assertEquals(uid, projected.getInt("serviceUid"))
+            assertFalse(projected.has("serviceUidAvailable"))
+        }
+        for (uid in listOf(1000, 12345, -1)) {
+            val projected = CompatibilityDiagnosticsExport.project(JSONObject().put("serviceUid", uid))
+            assertFalse(projected.has("serviceUid"))
+            assertFalse(projected.getBoolean("serviceUidAvailable"))
+        }
+        val nonIntegral = CompatibilityDiagnosticsExport.project(JSONObject().put("serviceUid", 2000.5))
+        assertFalse(nonIntegral.has("serviceUid"))
+        assertFalse(nonIntegral.getBoolean("serviceUidAvailable"))
+        assertFalse(CompatibilityDiagnosticsExport.project(JSONObject()).has("serviceUidAvailable"))
     }
 
     @Test fun recordsPersistExpireAndProtectKeyWallpaperFailureAtCapacity() { runBlocking {
@@ -228,6 +246,11 @@ class CompatibilityDiagnosticsComposeTest {
         // report is still obtained only through the existing share UI and FileProvider URI.
         val operationId = "00000000-0000-0000-0000-000000000001"
         rejectUnsupportedCarrier(operationId)
+        val privilegeOperation = "00000000-0000-0000-0000-000000000007"
+        FailureDiagnostics.recordPrivilegeConnection(compose.activity, privilegeOperation,
+            FailureDiagnostics.Stage.SERVICE_READY, FailureDiagnostics.Outcome.COMPLETED,
+            FailureDiagnostics.Reason.UNKNOWN, FailureDiagnostics.PrivilegeBackend.SHIZUKU,
+            FailureDiagnostics.PrivilegeBackend.SHIZUKU)
         openReport()
         compose.onNodeWithText(compose.activity.getString(R.string.compat_share)).assertIsDisplayed().performClick()
         compose.waitUntil(5_000) { java.io.File(compose.activity.cacheDir, "diagnostics/Yingqiao-compatibility.json").exists() }
@@ -246,6 +269,11 @@ class CompatibilityDiagnosticsComposeTest {
         assertEquals("unsupported_archive", failure.getString("reason"))
         assertTrue((0 until failure.getJSONArray("evidence").length())
             .map(failure.getJSONArray("evidence")::getString).contains("source_not_written"))
+        val privilege = (0 until events.length()).map(events::getJSONObject)
+            .first { it.getString("operationId") == privilegeOperation }
+        assertEquals("privilege", privilege.getString("feature"))
+        assertEquals("shizuku", privilege.getString("selectedBackend"))
+        assertEquals("shizuku", privilege.getString("actualBackend"))
         assertFalse(file.readText().contains("/storage/emulated/0/Android/data"))
         val uri = androidx.core.content.FileProvider.getUriForFile(compose.activity, "${BuildConfig.APPLICATION_ID}.updates", file)
         compose.activity.contentResolver.openInputStream(uri).use { input ->

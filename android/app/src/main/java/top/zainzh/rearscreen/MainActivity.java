@@ -375,6 +375,11 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                                 .put("shizukuRunning", running).put("shizukuPermission", running && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED)
                                 .put("shizukuUid", running ? Shizuku.getUid() : -1).put("shizukuVersion", running ? Shizuku.getVersion() : -1)
                                 .put("connection", TaskServiceManager.diagnostics()).put("taskServiceReady", isTaskServiceReady());
+                        String selectedBackend = PrivilegeMode.read(this).name().toLowerCase(java.util.Locale.ROOT);
+                        report.put("selectedBackend", selectedBackend);
+                        if (taskService != null && TaskServiceManager.isConnectedServiceCurrent(taskService))
+                            report.put("actualBackend", selectedBackend);
+                        else report.put("actualBackendAvailable", false);
                         if (taskService != null) {
                             try {
                                 report.put("capabilities", CompatibilityDiagnosticsExport.project(
