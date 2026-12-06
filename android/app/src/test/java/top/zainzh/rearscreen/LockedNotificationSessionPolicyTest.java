@@ -99,6 +99,19 @@ public class LockedNotificationSessionPolicyTest {
     }
 
     @Test public void committedReceiptMustStillPassTheAdmissionRuleBeforePublication() throws Exception {
+        assertTrue(acceptSession("current", request(true, true),
+                receipt("current", "running", "approved_source_home")));
+        LockedNotificationSessionPolicy.SessionRequest detail = request(true, false);
+        assertFalse(acceptSession("new-session", detail,
+                receipt("current", "running", "approved_source_home")));
+        assertTrue("an old receipt must not replace the active session", policy.isApprovedHome());
+        assertFalse(policy.acceptRunningSession("new-session", detail,
+                receipt("new-session", "running", "source_detail"), admission(false)));
+        assertTrue("revoked authorization must not replace the active session", policy.isApprovedHome());
+        assertTrue(policy.acceptRunningSession("new-session", detail,
+                receipt("new-session", "running", "source_detail"), admission(true)));
+        assertFalse("a valid detail session must replace the approved home", policy.isApprovedHome());
+
         LockedNotificationSessionPolicy.SessionRequest approvedHome = request(true, true);
         JSONObject receipt = receipt("session", "running", "approved_source_home");
         assertTrue(publish(approvedHome, "session", receipt, true,
@@ -116,15 +129,13 @@ public class LockedNotificationSessionPolicyTest {
         assertFalse(publish(approvedHome, "session", receipt, true,
                 RearNotificationExitMode.MAIN_UNLOCK, Display.STATE_ON, false, false));
 
-        LockedNotificationSessionPolicy.SessionRequest detail = request(true, false);
         assertTrue(publish(detail, "detail", receipt("detail", "running", "source_detail"), true,
                 RearNotificationExitMode.MANUAL, Display.STATE_OFF, true, true));
         assertFalse(publish(detail, "detail", receipt("detail", "running", "source_detail"), true,
                 RearNotificationExitMode.MANUAL, Display.STATE_ON, true, true));
 
         LockedNotificationSessionPolicy.SessionRequest unlocked = request(false, false);
-        assertFalse(LockedNotificationSessionPolicy.runningSessionMayBePublished(unlocked, "unlocked",
-                receipt("unlocked", "running", "notification"), true, false,
+        assertFalse(publish(unlocked, "unlocked", receipt("unlocked", "running", "notification"), true,
                 RearNotificationExitMode.MANUAL, Display.STATE_ON, false, false));
     }
 
@@ -149,15 +160,33 @@ public class LockedNotificationSessionPolicyTest {
 
     private boolean acceptSession(String id, LockedNotificationSessionPolicy.SessionRequest request,
             JSONObject receipt) {
-        if (!LockedNotificationSessionPolicy.runningSessionMayBePublished(request, id, receipt, true, true,
-                RearNotificationExitMode.MANUAL, Display.STATE_OFF, true, true)) return false;
-        return policy.recordAcceptedSession(id, request, receipt);
+        return policy.acceptRunningSession(id, request, receipt, admission(true));
     }
 
-    private static boolean publish(LockedNotificationSessionPolicy.SessionRequest request,
+    private static LockedNotificationSessionPolicy.AdmissionState admission(boolean authorized) {
+        return new LockedNotificationSessionPolicy.AdmissionState() {
+            @Override public boolean currentAuthorization() { return authorized; }
+            @Override public boolean powerAndLockUnchanged() { return true; }
+            @Override public RearNotificationExitMode exitMode() { return RearNotificationExitMode.MANUAL; }
+            @Override public int primaryDisplayState() { return Display.STATE_OFF; }
+            @Override public LockedNotificationSessionPolicy.KeyguardState keyguardState() {
+                return new LockedNotificationSessionPolicy.KeyguardState(true, true);
+            }
+        };
+    }
+
+    private boolean publish(LockedNotificationSessionPolicy.SessionRequest request,
             String session, JSONObject receipt, boolean authorized,
             RearNotificationExitMode mode, int primaryState, boolean keyguardLocked, boolean deviceLocked) {
-        return LockedNotificationSessionPolicy.runningSessionMayBePublished(request, session, receipt,
-                authorized, false, mode, primaryState, keyguardLocked, deviceLocked);
+        LockedNotificationSessionPolicy admissionPolicy = new LockedNotificationSessionPolicy();
+        return admissionPolicy.acceptRunningSession(session, request, receipt, new LockedNotificationSessionPolicy.AdmissionState() {
+            @Override public boolean currentAuthorization() { return authorized; }
+            @Override public boolean powerAndLockUnchanged() { return false; }
+            @Override public RearNotificationExitMode exitMode() { return mode; }
+            @Override public int primaryDisplayState() { return primaryState; }
+            @Override public LockedNotificationSessionPolicy.KeyguardState keyguardState() {
+                return new LockedNotificationSessionPolicy.KeyguardState(keyguardLocked, deviceLocked);
+            }
+        });
     }
 }

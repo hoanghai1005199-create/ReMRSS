@@ -8,6 +8,24 @@ import org.json.JSONObject;
 
 /** Owns approval and exit decisions for one locked-notification host session. */
 final class LockedNotificationSessionPolicy {
+    interface AdmissionState {
+        boolean currentAuthorization();
+        boolean powerAndLockUnchanged();
+        RearNotificationExitMode exitMode();
+        int primaryDisplayState();
+        KeyguardState keyguardState();
+    }
+
+    static final class KeyguardState {
+        final boolean keyguardLocked;
+        final boolean deviceLocked;
+
+        KeyguardState(boolean keyguardLocked, boolean deviceLocked) {
+            this.keyguardLocked = keyguardLocked;
+            this.deviceLocked = deviceLocked;
+        }
+    }
+
     static final class SessionRequest {
         final boolean locked;
         final boolean homeOnly;
@@ -51,29 +69,40 @@ final class LockedNotificationSessionPolicy {
 
     synchronized boolean acceptRunningSession(String id, RearNotificationCastRequest notice,
             JSONObject receipt, Context context) {
-        if (notice == null || !isExactRunningReceipt(id, receipt)) return false;
+        if (notice == null) return false;
         SessionRequest incoming = SessionRequest.from(notice);
-        boolean authorizationCurrent = notice.currentAuthorization(context);
-        boolean powerAndLockUnchanged = authorizationCurrent && !notice.locked
-                && notice.powerAndLockUnchanged(context);
-        boolean approvedHomeReceipt = isApprovedHomeReceipt(id, incoming, receipt);
-        RearNotificationExitMode exitMode = authorizationCurrent && approvedHomeReceipt
-                ? RearNotificationExitMode.read(context) : RearNotificationExitMode.MANUAL;
-        int primaryState = notice.locked
-                ? RearNotificationCastRequest.primaryDisplayState(context) : Display.STATE_UNKNOWN;
-        KeyguardManager keyguard = notice.locked ? context.getSystemService(KeyguardManager.class) : null;
-        if (!runningSessionMayBePublished(incoming, id, receipt, authorizationCurrent,
-                powerAndLockUnchanged, exitMode, primaryState,
-                keyguard != null && keyguard.isKeyguardLocked(), keyguard != null && keyguard.isDeviceLocked())) return false;
-
-        return recordAcceptedSession(id, incoming, receipt);
+        return acceptRunningSession(id, incoming, receipt, new AdmissionState() {
+            @Override public boolean currentAuthorization() { return notice.currentAuthorization(context); }
+            @Override public boolean powerAndLockUnchanged() { return notice.powerAndLockUnchanged(context); }
+            @Override public RearNotificationExitMode exitMode() { return RearNotificationExitMode.read(context); }
+            @Override public int primaryDisplayState() { return RearNotificationCastRequest.primaryDisplayState(context); }
+            @Override public KeyguardState keyguardState() {
+                KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
+                return keyguard == null ? new KeyguardState(false, false)
+                        : new KeyguardState(keyguard.isKeyguardLocked(), keyguard.isDeviceLocked());
+            }
+        });
     }
 
-    synchronized boolean recordAcceptedSession(String id, SessionRequest acceptedRequest, JSONObject receipt) {
-        if (acceptedRequest == null || !isExactRunningReceipt(id, receipt)) return false;
+    synchronized boolean acceptRunningSession(String id, SessionRequest incoming, JSONObject receipt,
+            AdmissionState state) {
+        if (incoming == null || !isExactRunningReceipt(id, receipt)) return false;
+        boolean authorizationCurrent = state.currentAuthorization();
+        boolean powerAndLockUnchanged = authorizationCurrent && !incoming.locked
+                && state.powerAndLockUnchanged();
+        boolean approvedHomeReceipt = isApprovedHomeReceipt(id, incoming, receipt);
+        RearNotificationExitMode exitMode = authorizationCurrent && approvedHomeReceipt
+                ? state.exitMode() : RearNotificationExitMode.MANUAL;
+        int primaryState = incoming.locked ? state.primaryDisplayState() : Display.STATE_UNKNOWN;
+        KeyguardState keyguard = incoming.locked ? state.keyguardState() : new KeyguardState(false, false);
+        boolean admissible = authorizationCurrent && (incoming.locked
+                ? !shouldExitForInputs(true, approvedHomeReceipt, true, true, exitMode, primaryState,
+                        keyguard.keyguardLocked, keyguard.deviceLocked, false)
+                : powerAndLockUnchanged);
+        if (!admissible) return false;
         sessionId = id;
-        request = acceptedRequest;
-        approvedHome = isApprovedHomeReceipt(id, acceptedRequest, receipt);
+        request = incoming;
+        approvedHome = approvedHomeReceipt;
         return true;
     }
 
@@ -139,17 +168,6 @@ final class LockedNotificationSessionPolicy {
         }
         if (!rearTapEnabled || !homeAuthorizationCurrent) return true;
         return !exitMode.keepsOutput(primaryState, keyguardLocked, deviceLocked, userPresent);
-    }
-
-    static boolean runningSessionMayBePublished(SessionRequest request, String expectedId,
-            JSONObject receipt, boolean currentAuthorization, boolean powerAndLockUnchanged,
-            RearNotificationExitMode exitMode, int primaryState,
-            boolean keyguardLocked, boolean deviceLocked) {
-        if (request == null || !isExactRunningReceipt(expectedId, receipt) || !currentAuthorization) return false;
-        if (!request.locked) return powerAndLockUnchanged;
-        boolean confirmedHome = isApprovedHomeReceipt(expectedId, request, receipt);
-        return !shouldExitForInputs(true, confirmedHome, true, true, exitMode, primaryState,
-                keyguardLocked, deviceLocked, false);
     }
 
     private static boolean isExactRunningReceipt(String expectedId, JSONObject receipt) {
