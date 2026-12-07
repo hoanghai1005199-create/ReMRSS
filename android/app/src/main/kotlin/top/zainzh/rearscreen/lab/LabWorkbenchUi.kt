@@ -88,6 +88,9 @@ internal data class LabWorkbenchUiState(
     val showIsolationConfirmDialog: Boolean = false,
     val showPostExportRestoreDialog: Boolean = false,
     val sessionCaptureState: LabSessionCaptureState = LabSessionCaptureState.IDLE,
+    val overrides: LabCompatibilityOverrides = LabCompatibilityOverrides(),
+    val activeOverridesCount: Int = 0,
+    val showingOverridesPanel: Boolean = false,
 )
 
 internal data class LabWorkbenchStrings(
@@ -161,6 +164,10 @@ internal interface LabWorkbenchActions {
     fun dismissPostExportRestore() {}
     fun startSessionCapture() {}
     fun stopSessionCapture() {}
+    fun openOverridesPanel() {}
+    fun closeOverridesPanel() {}
+    fun updateOverrides(overrides: LabCompatibilityOverrides) {}
+    fun resetAllOverrides() {}
 }
 
 /**
@@ -178,6 +185,7 @@ internal class LabWorkbenchHost(
     ),
     private val packager: LabBundlePackager = LabBundlePackager(),
     private val isolationController: LabReleaseIsolationController = LabReleaseIsolationController(activity),
+    private val overrideStore: LabOverrideStore = LabOverrideStore(activity),
     private val clock: () -> Long = System::currentTimeMillis,
     private val clipboardWriter: (String, String) -> Unit = { label, text ->
         val manager = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -224,15 +232,22 @@ internal class LabWorkbenchHost(
             },
             statusNotice = savedState?.getString("lab_status_notice"),
             isolationSnapshot = runCatching { isolationController.refresh() }.getOrNull(),
+            overrides = runCatching { overrideStore.current() }.getOrDefault(LabCompatibilityOverrides()),
+            activeOverridesCount = runCatching { overrideStore.activeOverrides().size }.getOrDefault(0),
+            showingOverridesPanel = savedState?.getBoolean("lab_showing_overrides", false) ?: false,
         ),
     )
         private set
 
     fun refresh() {
+        val currentOverrides = runCatching { overrideStore.current() }.getOrDefault(LabCompatibilityOverrides())
+        val activeCount = runCatching { overrideStore.activeOverrides().size }.getOrDefault(0)
         uiState = uiState.copy(
             privilegedConnected = runCatching { bridge.isConnected() }.getOrDefault(false),
             recentBundles = runCatching { repository.listRecent() }.getOrDefault(emptyList()),
             isolationSnapshot = runCatching { isolationController.refresh() }.getOrNull(),
+            overrides = currentOverrides,
+            activeOverridesCount = activeCount,
         )
     }
 
@@ -257,11 +272,16 @@ internal class LabWorkbenchHost(
             bundle.putString("lab_last_download_path", it.readablePath)
         }
         uiState.statusNotice?.let { bundle.putString("lab_status_notice", it) }
+        bundle.putBoolean("lab_showing_overrides", uiState.showingOverridesPanel)
     }
 
     fun consumeBack(): Boolean {
         if (uiState.pendingDeleteBundle != null) {
             uiState = uiState.copy(pendingDeleteBundle = null)
+            return true
+        }
+        if (uiState.showingOverridesPanel) {
+            uiState = uiState.copy(showingOverridesPanel = false)
             return true
         }
         if (uiState.preview != null) {
@@ -359,6 +379,7 @@ internal class LabWorkbenchHost(
                         clock = clock,
                         metadataProvider = AndroidLabProbeMetadataProvider(activity),
                         releaseIsolationProvider = isolationController,
+                        activeOverridesProvider = StoredLabActiveOverridesProvider(overrideStore),
                         failureDiagnostics = {
                             runCatching { FailureDiagnostics.report(activity).toString(2) }.getOrNull()
                         },
@@ -532,6 +553,7 @@ internal class LabWorkbenchHost(
                 metadataProvider = AndroidLabProbeMetadataProvider(activity),
                 diagnosticsProvider = ::buildWindowedDiagnosticsSlice,
                 releaseIsolationProvider = isolationController,
+                activeOverridesProvider = StoredLabActiveOverridesProvider(overrideStore),
             )
             val notification = LabSessionCaptureNotification(
                 context = activity,
@@ -573,6 +595,34 @@ internal class LabWorkbenchHost(
                     }
             }
         }
+
+        override fun openOverridesPanel() {
+            uiState = uiState.copy(
+                showingOverridesPanel = true,
+                overrides = overrideStore.current(),
+                activeOverridesCount = overrideStore.activeOverrides().size,
+            )
+        }
+
+        override fun closeOverridesPanel() {
+            uiState = uiState.copy(showingOverridesPanel = false)
+        }
+
+        override fun updateOverrides(overrides: LabCompatibilityOverrides) {
+            overrideStore.save(overrides)
+            uiState = uiState.copy(
+                overrides = overrideStore.current(),
+                activeOverridesCount = overrideStore.activeOverrides().size,
+            )
+        }
+
+        override fun resetAllOverrides() {
+            overrideStore.resetAll()
+            uiState = uiState.copy(
+                overrides = overrideStore.current(),
+                activeOverridesCount = 0,
+            )
+        }
     }
 
     @Composable
@@ -604,6 +654,17 @@ internal fun LabWorkbenchScreen(
     overridesSlot: (@Composable () -> Unit)? = null,
 ) {
     val showingPreview = state.preview != null && state.draft != null
+    if (state.showingOverridesPanel && !showingPreview) {
+        LabOverridesScreen(
+            overrides = state.overrides,
+            activeCount = state.activeOverridesCount,
+            onUpdate = actions::updateOverrides,
+            onResetAll = actions::resetAllOverrides,
+            onBack = actions::closeOverridesPanel,
+            dark = dark,
+        )
+        return
+    }
     val title = if (showingPreview) strings.previewTitle else strings.pageTitle
 
     AppPageContent(
@@ -826,6 +887,13 @@ internal fun LabWorkbenchScreen(
 
                 if (overridesSlot != null) {
                     item("overrides_slot") { overridesSlot() }
+                } else {
+                    item("overrides_entry_card") {
+                        LabOverridesEntryCard(
+                            activeCount = state.activeOverridesCount,
+                            onOpenOverrides = actions::openOverridesPanel,
+                        )
+                    }
                 }
 
                 if (state.isolationSnapshot != null) {

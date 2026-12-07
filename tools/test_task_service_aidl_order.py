@@ -112,6 +112,7 @@ EXPECTED_ADDITIONAL = [
     ('String inspectAiRearWallpaperReplacement(String id, in @nullable ParcelFileDescriptor originalDestination)', 102),
     ('String adoptAiRearWallpaper(String id, String ticket, in ParcelFileDescriptor original, in ParcelFileDescriptor replacement)', 103),
     ('String prepareRearNotificationReplacement(String previousSessionId, long previousGeneration, in Surface surface, String readerPath, int host, int density, String packageName, IBinder owner, IRearGestureListener gestures, String viewport, boolean compatibility, int rotation, boolean full, IRearNotificationTarget target, boolean locked, boolean homeOnly, ISceneTaskActionGate ownerGate)', 104),
+    ('String startRearInputProxyWithDevice(String readerPath, int taskId, IBinder owner, String forcedTouchDevicePath)', 105),
 ]
 
 def methods(source):
