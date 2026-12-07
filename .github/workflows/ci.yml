@@ -65,6 +65,10 @@ jobs:
           python3 tools/test_cast_notification_touch.py
           python3 tools/test_package_android_sdk.py
           python3 tools/test_package_mod_kit.py
+          python3 tools/test_lab_bundle_validator.py
+          python3 tools/test_lab_build_stripping.py
+          python3 tools/test_adb_collector.py
+          python3 tools/test_device_fixture_reflow.py
 
       - name: Set up JDK 21
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
