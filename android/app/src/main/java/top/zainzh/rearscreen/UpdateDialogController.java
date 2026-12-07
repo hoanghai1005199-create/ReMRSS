@@ -146,6 +146,26 @@ final class UpdateDialogController {
                 if (!session.initialized) restoreSession(saved);
             }
         }
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) blockReleaseUpdates();
+    }
+
+    private void blockReleaseUpdates() {
+        synchronized (session) {
+            if (session.task != null) session.task.close();
+            session.task = null;
+            session.checking = false;
+            session.automaticCheckClaimed = true;
+            session.currentCheckAutomatic = false;
+            session.manualRequested = false;
+            session.pendingAutomaticOffer = false;
+            session.pendingAutomaticResult = null;
+            session.pendingManualResult = null;
+            session.lastCheck = null;
+            session.clearDialog();
+            if (session.checker != null) session.checker.close();
+            session.checker = null;
+        }
+        ui.dismiss();
     }
 
     private void restoreSession(Bundle saved) {
@@ -245,6 +265,9 @@ final class UpdateDialogController {
     }
 
     String summaryText() {
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) {
+            return NativeStrings.get(activity, "lab_updates_disabled_summary");
+        }
         if (session.checking) return NativeStrings.get(activity, "checking_updates");
         return session.lastCheck == null ? NativeStrings.get(activity, "updates_help") : summary(activity, session.lastCheck);
     }
@@ -256,10 +279,14 @@ final class UpdateDialogController {
     }
 
     boolean canSwitchChannel() {
-        synchronized (session) { return !session.checking && !session.visible && session.task == null; }
+        synchronized (session) {
+            return LabBuildPolicy.areReleaseUpdatesAllowed()
+                    && !session.checking && !session.visible && session.task == null;
+        }
     }
 
     void switchChannel(UpdateChannel channel) {
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) return;
         synchronized (session) {
             if (!canSwitchChannel() || session.channel == channel) return;
             channel.save(activity);
@@ -277,6 +304,7 @@ final class UpdateDialogController {
     }
 
     private void startAutomaticCheck() {
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) return;
         synchronized (session) {
             if (session.automaticCheckClaimed || session.checking) return;
             if (session.visible || session.task != null) {
@@ -290,6 +318,7 @@ final class UpdateDialogController {
     }
 
     private void resumeInterruptedCheck() {
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) return;
         synchronized (session) {
             if (session.checking || !session.manualRequested) return;
             beginCheckLocked(false);
@@ -297,6 +326,10 @@ final class UpdateDialogController {
     }
 
     void checkManually() {
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) {
+            statusChanged.run();
+            return;
+        }
         synchronized (session) {
             // A deferred automatic offer must not take the dialog away from this explicit check.
             if (session.pendingAutomaticOffer) {
@@ -315,6 +348,7 @@ final class UpdateDialogController {
     }
 
     private void beginCheckLocked(boolean automatic) {
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) return;
         session.checking = true;
         session.currentCheckAutomatic = automatic;
         session.manualRequested = !automatic;
@@ -397,6 +431,7 @@ final class UpdateDialogController {
     }
 
     void offerAutomaticResultIfReady() {
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) return;
         synchronized (session) {
             if (!resumed || !automaticOfferAllowed.getAsBoolean()
                     || !session.pendingAutomaticOffer || session.automaticOfferConsumed) return;
@@ -428,6 +463,7 @@ final class UpdateDialogController {
     }
 
     private void deliverManualResultIfReady() {
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) return;
         if (!resumed || !manualFeedbackVisible || session.pendingManualResult == null) return;
         ReleaseUpdateChecker.Result result = session.pendingManualResult;
         session.pendingManualResult = null;
@@ -436,6 +472,7 @@ final class UpdateDialogController {
     }
 
     private void showManual(ReleaseUpdateChecker.Result result) {
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) return;
         session.pendingManualResult = null;
         session.result = result;
         session.visible = true;
@@ -446,6 +483,11 @@ final class UpdateDialogController {
     void onResume(boolean manualFeedbackVisible) {
         resumed = true;
         this.manualFeedbackVisible = manualFeedbackVisible;
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) {
+            blockReleaseUpdates();
+            statusChanged.run();
+            return;
+        }
         deliverManualResultIfReady();
         if (session.visible && session.result != null) {
             if (session.task != null && session.task.state().phase == UpdateDownloadTask.Phase.READY
@@ -527,6 +569,10 @@ final class UpdateDialogController {
     }
 
     private void render() {
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) {
+            ui.dismiss();
+            return;
+        }
         if (!session.visible || session.result == null) { ui.dismiss(); return; }
         ReleaseUpdateChecker.Result result = session.result;
         boolean available = result.status == ReleaseUpdateChecker.Status.AVAILABLE && result.apk != null;
@@ -604,6 +650,7 @@ final class UpdateDialogController {
     }
 
     private void primaryAction() {
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) return;
         if (session.task == null || session.task.state().phase == UpdateDownloadTask.Phase.ERROR) {
             if (session.task != null) session.task.close();
             session.installerOpened = false; session.installerError = false;
@@ -627,6 +674,7 @@ final class UpdateDialogController {
     }
 
     private void openInstaller() {
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) return;
         try {
             session.installerOpened = true;
             activity.startActivity(UpdateInstaller.intent(activity, session.task.state().file));
@@ -642,6 +690,7 @@ final class UpdateDialogController {
     }
 
     private void openRelease(String url) {
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) return;
         try { activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
         catch (RuntimeException unavailable) { Toast.makeText(activity, R.string.ui_open_failed, Toast.LENGTH_SHORT).show(); }
     }

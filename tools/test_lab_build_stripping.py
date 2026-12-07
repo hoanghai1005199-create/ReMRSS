@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Fast standard-library tests for the release/compat APK stripping gate."""
+
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+import zipfile
+
+import check_lab_build_stripping as gate
+
+
+def fake_dex(descriptor: str) -> bytes:
+    """Build the smallest DEX class table needed to exercise descriptor parsing."""
+    encoded = descriptor.encode("utf-8")
+    string_data = bytes([len(descriptor)]) + encoded + b"\0"
+    string_ids_off = 0x70
+    type_ids_off = string_ids_off + 4
+    class_defs_off = type_ids_off + 4
+    string_data_off = class_defs_off + 32
+    dex = bytearray(string_data_off + len(string_data))
+    dex[:8] = b"dex\n035\0"
+    struct.pack_into("<I", dex, 56, 1)
+    struct.pack_into("<I", dex, 60, string_ids_off)
+    struct.pack_into("<I", dex, 64, 1)
+    struct.pack_into("<I", dex, 68, type_ids_off)
+    struct.pack_into("<I", dex, 96, 1)
+    struct.pack_into("<I", dex, 100, class_defs_off)
+    struct.pack_into("<I", dex, string_ids_off, string_data_off)
+    struct.pack_into("<I", dex, type_ids_off, 0)
+    struct.pack_into("<I", dex, class_defs_off, 0)
+    dex[string_data_off:] = string_data
+    return bytes(dex)
+
+
+def fake_apk(path: Path, package: str, label: str, scheme: str, descriptors: list[str], lab_icon: bool) -> None:
+    manifest = f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">
+      <application android:label="{label}" android:icon="{'@mipmap/ic_launcher_compat' if lab_icon else '@mipmap/ic_launcher'}">
+        <activity android:name=".MainActivity"><intent-filter><data android:scheme="{scheme}"/></intent-filter></activity>
+        {'<meta-data android:name="top.zainzh.rearscreen.LAB_DIAGNOSTICS" android:value="true"/>' if lab_icon else ''}
+      </application>
+    </manifest>'''
+    with zipfile.ZipFile(path, "w") as apk:
+        apk.writestr("AndroidManifest.xml", manifest)
+        for index, descriptor in enumerate(descriptors):
+            apk.writestr(f"classes{'' if index == 0 else index + 1}.dex", fake_dex(descriptor))
+        if lab_icon:
+            resources = (
+                "app_name_compatibility Yingqiao Lab 映桥 联调版 映橋 聯調版 "
+                "lab_disclaimer_title lab_disclaimer_body lab_updates_disabled_summary "
+                "ic_launcher_compat"
+            )
+        else:
+            resources = "app_name Yingqiao"
+        apk.writestr("resources.arsc", resources.encode())
+
+
+class DexDescriptorTests(unittest.TestCase):
+    def test_reads_class_descriptors_from_dex_class_defs(self):
+        dex = fake_dex("Ltop/zainzh/rearscreen/lab/LabDiagnosticsEntry;")
+        self.assertEqual({"Ltop/zainzh/rearscreen/lab/LabDiagnosticsEntry;"}, gate.dex_class_descriptors(dex))
+
+
+class ApkContractTests(unittest.TestCase):
+    def test_accepts_isolated_release_and_compatibility_apks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            release, compat = root / "release.apk", root / "compat.apk"
+            fake_apk(release, "top.zainzh.rearscreen", "Yingqiao", "mrss",
+                     ["Ltop/zainzh/rearscreen/MainActivity;"], False)
+            fake_apk(compat, "top.zainzh.rearscreen.compat", "Yingqiao Lab", "mrss-compat",
+                     ["Ltop/zainzh/rearscreen/lab/LabDiagnosticsEntry;"], True)
+            gate.check_apks(release, compat, use_sdk_tools=False)
+
+    def test_rejects_lab_class_left_in_release(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            release, compat = root / "release.apk", root / "compat.apk"
+            fake_apk(release, "top.zainzh.rearscreen", "Yingqiao", "mrss",
+                     ["Ltop/zainzh/rearscreen/lab/LabDiagnosticsFeature;"], False)
+            fake_apk(compat, "top.zainzh.rearscreen.compat", "Yingqiao Lab", "mrss-compat",
+                     ["Ltop/zainzh/rearscreen/lab/LabDiagnosticsEntry;"], True)
+            with self.assertRaisesRegex(AssertionError, "release APK contains lab classes"):
+                gate.check_apks(release, compat, use_sdk_tools=False)
+
+    def test_rejects_wrong_lab_update_scheme(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            release, compat = root / "release.apk", root / "compat.apk"
+            fake_apk(release, "top.zainzh.rearscreen", "Yingqiao", "mrss", [], False)
+            fake_apk(compat, "top.zainzh.rearscreen.compat", "Yingqiao Lab", "mrss",
+                     ["Ltop/zainzh/rearscreen/lab/LabDiagnosticsEntry;"], True)
+            with self.assertRaisesRegex(AssertionError, "mrss-compat"):
+                gate.check_apks(release, compat, use_sdk_tools=False)
+
+
+if __name__ == "__main__":
+    unittest.main()

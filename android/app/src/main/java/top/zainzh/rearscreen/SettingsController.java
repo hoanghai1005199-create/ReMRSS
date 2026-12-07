@@ -372,7 +372,7 @@ final class SettingsController {
     }
 
     void checkForUpdates() {
-        if (!destroyed) updateDialog.checkManually();
+        if (!destroyed && LabBuildPolicy.areReleaseUpdatesAllowed()) updateDialog.checkManually();
     }
 
     boolean isCheckingUpdates() { return updateDialog.isChecking(); }

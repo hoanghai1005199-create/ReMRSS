@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name_compatibility">映橋 聯調版</string>
+    <string name="lab_disclaimer_title">僅供指定相容性聯調</string>
+    <string name="lab_disclaimer_body">此版本由維護者本機建置，僅供指定相容性測試。資料僅保存在本機，不會自動上傳。請勿作為日常正式版使用。</string>
+    <string name="lab_updates_disabled_summary">聯調版已停用正式版更新</string>
+</resources>

@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name_compatibility">Yingqiao Lab</string>
+    <string name="lab_disclaimer_title">Directed compatibility testing</string>
+    <string name="lab_disclaimer_body">This locally built version is for directed compatibility testing only. Data stays on this device and is never uploaded automatically. Do not use it as your everyday release app.</string>
+    <string name="lab_updates_disabled_summary">Lab build: formal release updates are disabled</string>
+</resources>

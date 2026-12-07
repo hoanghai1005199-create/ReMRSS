@@ -1,0 +1,2 @@
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@string/app_name_compatibility,@string/lab_disclaimer_title,@string/lab_disclaimer_body,@string/lab_updates_disabled_summary" />
