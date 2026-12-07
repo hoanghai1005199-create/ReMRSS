@@ -5,11 +5,35 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.zip.ZipFile
 
 class LabSessionCaptureEngineTest {
+    @Test
+    fun acceptsRealEpochAndThreadtimeLogcatFormats() {
+        val localBase = LocalDateTime.of(2026, 12, 7, 14, 0, 0)
+        val startedAt = localBase.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val epochSeconds = startedAt / 1000L
+        val filter = LabSessionLogcatFilter()
+        val epoch = filter.filter(
+            "$epochSeconds.100000  123  456 E AndroidRuntime: epoch failure",
+            startedAt,
+            startedAt + 500
+        )
+        val threadtime = filter.filter(
+            "12-07 14:00:00.100  123  456 E AndroidRuntime: threadtime failure",
+            startedAt,
+            startedAt + 500
+        )
+
+        assertTrue(epoch.text.contains("epoch failure"))
+        assertTrue(threadtime.text.contains("threadtime failure"))
+    }
+
     @Test
     fun filtersLogcatByWindowAndRearScreenRelevanceThenRedactsSensitiveFields() {
         val filter = LabSessionLogcatFilter()
@@ -65,8 +89,8 @@ class LabSessionCaptureEngineTest {
         now += 500
         val completed = engine.stop("USER_STOP") as LabSessionCaptureState.COMPLETED
 
-        assertEquals("before state", completed.draft.entries.single { it.path == "snapshots/before_state.json" }.content.toString(Charsets.UTF_8))
-        assertEquals("after state", completed.draft.entries.single { it.path == "snapshots/after_state.json" }.content.toString(Charsets.UTF_8))
+        assertEquals("{\"state\":\"before\"}", completed.draft.entries.single { it.path == "snapshots/before_state.json" }.content.toString(Charsets.UTF_8))
+        assertEquals("{\"state\":\"after\"}", completed.draft.entries.single { it.path == "snapshots/after_state.json" }.content.toString(Charsets.UTF_8))
         assertEquals(listOf("op-1"), completed.draft.correlatedOperationIds)
         assertTrue(completed.draft.releaseIsolation.isolated)
         assertEquals("rear-1", completed.draft.activeOverrides.single().value)
@@ -98,11 +122,73 @@ class LabSessionCaptureEngineTest {
     }
 
     @Test
+    fun cancelReleasesTimerAndReturnsEngineToIdle() {
+        var now = 1_800_000_000_000L
+        var scheduledStop: (() -> Unit)? = null
+        var cancellations = 0
+        val engine = engine(
+            clock = { now },
+            timer = LabSessionTimer { _, callback ->
+                scheduledStop = callback
+                LabSessionTimer.Cancellation { cancellations++ }
+            }
+        )
+
+        engine.start()
+        engine.cancel()
+        now += LabSessionCaptureEngine.MAX_DURATION_MS
+        scheduledStop!!.invoke()
+
+        assertEquals(1, cancellations)
+        assertTrue(engine.state() is LabSessionCaptureState.IDLE)
+    }
+
+    @Test
+    fun autoStopDispatchesCompletionAndCoreEvidenceIsBoundedInsteadOfThrowing() {
+        var now = 1_800_000_000_000L
+        var scheduledStop: (() -> Unit)? = null
+        val queued = mutableListOf<Runnable>()
+        var notified: LabSessionCaptureState.COMPLETED? = null
+        val hugeSnapshot = """{"records":[{"message":"${"x".repeat(2 * 1024 * 1024)}"}]}"""
+        val source = FakeCaptureSource().apply {
+            beforeSnapshot = hugeSnapshot
+            afterSnapshot = hugeSnapshot
+        }
+        val hugeDiagnostics = """{"records":[{"timestampMs":1800000000000,"message":"${"y".repeat(2 * 1024 * 1024)}"}]}"""
+        val engine = engine(
+            source = source,
+            clock = { now },
+            timer = LabSessionTimer { _, callback ->
+                scheduledStop = callback
+                LabSessionTimer.Cancellation {}
+            },
+            diagnostics = { _, _ -> LabSessionDiagnosticsSlice(hugeDiagnostics, emptyList()) },
+            completionExecutor = { queued += it },
+            onAutoStopped = { notified = it }
+        )
+
+        engine.start()
+        now += LabSessionCaptureEngine.MAX_DURATION_MS
+        scheduledStop!!.invoke()
+        val completed = engine.state() as LabSessionCaptureState.COMPLETED
+        val coreEntries = completed.draft.entries.filter { it.category != "log" && !it.optional }
+
+        assertTrue(coreEntries.sumOf { it.content.size.toLong() } <= LabSessionCaptureEngine.MAX_ARCHIVE_BYTES)
+        assertTrue(completed.draft.knownGaps.any { it.probe == "capture_core_evidence" && it.reason == "truncated_size_cap" })
+        coreEntries.filter { it.path.endsWith(".json") }.forEach { JSONObject(it.content.toString(Charsets.UTF_8)) }
+        assertEquals(1, queued.size)
+        assertEquals(null, notified)
+        queued.single().run()
+        assertEquals(completed, notified)
+    }
+
+    @Test
     fun oversizedLogcatKeepsCoreAndRecentErrorWithinFiveMibZipAndValidatesSchema() {
         var now = 1_800_000_000_000L
         val filler = "1800000000.100 1 1 I ReMRSS: ${"x".repeat(2048)}\n"
         val source = FakeCaptureSource().apply {
             logcatText = buildString {
+                append("1800000000.050 1 1 E ReMRSS: earliest-error\n")
                 repeat(3_200) { append(filler) }
                 append("1800000001.900 1 1 E ReMRSS: latest-error IMEI=123456789012345\n")
                 append("1800000001.950 1 1 I ReMRSS: newest-tail\n")
@@ -116,6 +202,7 @@ class LabSessionCaptureEngineTest {
         assertTrue(completed.draft.knownGaps.any { it.probe == "session_logcat" && it.reason == "truncated_size_cap" })
         val log = completed.draft.entries.single { it.path == "logs/session_logcat.txt" }.content.toString(Charsets.UTF_8)
         assertTrue(log.contains("latest-error"))
+        assertTrue(log.contains("earliest-error"))
         assertTrue(log.contains("newest-tail"))
         assertTrue(log.length < source.logcatText!!.length)
         assertTrue(completed.draft.entries.any { it.path == "diagnostics/failure_diagnostics.json" })
@@ -167,6 +254,8 @@ class LabSessionCaptureEngineTest {
         diagnostics: (Long, Long) -> LabSessionDiagnosticsSlice = { _, _ -> LabSessionDiagnosticsSlice("{\"records\":[]}", emptyList()) },
         releaseIsolationProvider: LabReleaseIsolationProvider = DefaultLabReleaseIsolationProvider,
         activeOverridesProvider: LabActiveOverridesProvider = DefaultLabActiveOverridesProvider,
+        completionExecutor: (Runnable) -> Unit = { it.run() },
+        onAutoStopped: ((LabSessionCaptureState.COMPLETED) -> Unit)? = null,
     ) = LabSessionCaptureEngine(
         source = source,
         clock = clock,
@@ -175,13 +264,17 @@ class LabSessionCaptureEngineTest {
         diagnosticsProvider = diagnostics,
         releaseIsolationProvider = releaseIsolationProvider,
         activeOverridesProvider = activeOverridesProvider,
-        logcatFilter = LabSessionLogcatFilter()
+        logcatFilter = LabSessionLogcatFilter(),
+        completionExecutor = completionExecutor,
+        onAutoStopped = onAutoStopped,
     )
 
     private class FakeCaptureSource : LabSessionCaptureSource {
         var beforeSnapshotCalls = 0
         var logcatText: String? = null
-        override fun captureStateSnapshot(): String = if (beforeSnapshotCalls++ == 0) "before state" else "after state"
+        var beforeSnapshot = "{\"state\":\"before\"}"
+        var afterSnapshot = "{\"state\":\"after\"}"
+        override fun captureStateSnapshot(): String = if (beforeSnapshotCalls++ == 0) beforeSnapshot else afterSnapshot
         override fun readLogcat(startedAtMs: Long, endedAtMs: Long) = logcatText.orEmpty()
     }
 

@@ -51,7 +51,8 @@ public class TaskService extends ITaskService.Stub {
     @Override public String readSystemWeather() {
         return SystemWeatherReader.read();
     }
-    private final RearInputProxy inputProxy = new RearInputProxy(this::isTaskOnDisplay);
+    private final RearInputProxy inputProxy = new RearInputProxy(this::isTaskOnDisplay,
+            () -> top.zainzh.rearscreen.lab.LabShellOverrides.current().getForcedTouchDevicePath());
     private final RearVirtualCast virtualCast = new RearVirtualCast(this, inputProxy);
 
     // Transactions 52-56 remain reserved for wire compatibility; theme operations are not part of RC1.
@@ -236,7 +237,8 @@ public class TaskService extends ITaskService.Stub {
                         "--es", RearNotificationCastRequest.EXTRA, ticket, "--ez", "managed", "true");
                 if (!RearSystemBridge.commandSucceeded(launch)) return false;
 
-                long deadline = android.os.SystemClock.uptimeMillis() + 2200;
+                long deadline = android.os.SystemClock.uptimeMillis()
+                        + top.zainzh.rearscreen.lab.LabShellOverrides.resolveVerificationTimeout(2200L);
                 while (android.os.SystemClock.uptimeMillis() < deadline) {
                     if (!lockedNotificationHostMayStage(rearDisplay, noticeTask, rearIdentity, gate)) return false;
                     for (SceneTaskIdentity.Record row : RearSystemBridge.runningTaskSnapshot()) {
@@ -445,20 +447,9 @@ public class TaskService extends ITaskService.Stub {
     }
 
     @Override public String startRearInputProxy(String path, int task, android.os.IBinder owner) {
-        if (!BuildConfig.DEBUG || !BuildConfig.INPUT_PROXY_PROTOTYPE) throw new SecurityException("Direct input probe is debug-only");
-        try { return inputProxy.start(path, task, owner); }
-        catch (Exception e) { throw new IllegalStateException("Rear input proxy: " + e, e); }
-    }
-    @Override public String startRearInputProxyWithDevice(String path, int task, android.os.IBinder owner, String forcedTouchDevicePath) {
-        if (!BuildConfig.DEBUG && !BuildConfig.LAB_DIAGNOSTICS)
+        if ((!BuildConfig.DEBUG && !BuildConfig.LAB_DIAGNOSTICS) || !BuildConfig.INPUT_PROXY_PROTOTYPE)
             throw new SecurityException("Direct input probe is not enabled for this build");
-        if (BuildConfig.LAB_DIAGNOSTICS) {
-            if (!BuildConfig.INPUT_PROXY_PROTOTYPE) throw new SecurityException("Lab input proxy is not packaged");
-        } else {
-            if (!BuildConfig.INPUT_PROXY_PROTOTYPE) throw new SecurityException("Direct input probe is debug-only");
-            forcedTouchDevicePath = null;
-        }
-        try { return inputProxy.startLab(path, task, owner, forcedTouchDevicePath); }
+        try { return inputProxy.start(path, task, owner); }
         catch (Exception e) { throw new IllegalStateException("Rear input proxy: " + e, e); }
     }
     @Override public String getRearInputProxyStatus() { return inputProxy.status(); }
@@ -3360,6 +3351,10 @@ public class TaskService extends ITaskService.Stub {
             errorReader.close();
             
             int exitCode = process.waitFor();
+            if (exitCode == 0 && BuildConfig.LAB_DIAGNOSTICS && cmd != null
+                    && cmd.contains(top.zainzh.rearscreen.lab.LabShellOverrides.FILE_PATH)) {
+                RearDisplay.invalidateSelectionCache();
+            }
             
             if (exitCode != 0 && cmd.startsWith("input -d ") && cmd.endsWith(" keyevent KEYCODE_WAKEUP"))
                 CompatibilityDiagnostics.record("wake_failed", "exit=" + exitCode + " response=" + errorOutput);

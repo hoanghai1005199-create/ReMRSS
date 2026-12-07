@@ -33,16 +33,18 @@ public final class RearInputProxySession implements AutoCloseable {
     public RearInputProxySession(Context context, ITaskService service, int task) {
         this.service = service;
         String path = new File(context.getApplicationInfo().nativeLibraryDir, RearInputProxy.READER_LIBRARY).getPath();
-        String forcedTouchDevicePath = BuildConfig.LAB_DIAGNOSTICS
-                ? LabCompatibilityOverridesRuntime.current(context).getForcedTouchDevicePath() : null;
         worker.execute(() -> {
             try {
                 if (closed) return;
-                long deadline = android.os.SystemClock.uptimeMillis() + 3500;
+                long waitTimeoutMs = BuildConfig.LAB_DIAGNOSTICS
+                        ? LabCompatibilityOverrides.resolveVerificationTimeout(
+                                LabCompatibilityOverridesRuntime.current(context), 3500L)
+                        : 3500L;
+                long deadline = android.os.SystemClock.uptimeMillis() + waitTimeoutMs;
                 while (!closed && !service.isTaskOnDisplay(task, RearDisplay.requireId()) && android.os.SystemClock.uptimeMillis() < deadline)
                     Thread.sleep(100);
                 if (closed) return;
-                id = new JSONObject(service.startRearInputProxyWithDevice(path, task, owner, forcedTouchDevicePath)).getString("id");
+                id = new JSONObject(service.startRearInputProxy(path, task, owner)).getString("id");
                 if (closed) service.stopRearInputProxy(id);
             } catch (Exception e) { Log.e("RearInputProxy", "start_failed", e); close(); }
         });

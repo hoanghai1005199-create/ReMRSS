@@ -7,6 +7,27 @@ import org.junit.Test
 
 class FailureDiagnosticsExportTest {
     @Test
+    fun rejectedNotificationReplacementIsProjectedWithoutSourceContent() {
+        val record = FailureDiagnostics.notificationReplacementRejectedRecord(
+            operationId = "notification-replacement-rejected-01",
+            reason = FailureDiagnostics.Reason.NOTIFICATION_NOT_COVERED,
+            timestampMs = 1_800_000_000_000,
+        )
+
+        val exported = FailureDiagnostics.reportRecords(listOf(record)).toString()
+        val decoded = org.json.JSONArray(exported).getJSONObject(0)
+
+        assertEquals("notification", decoded.getString("feature"))
+        assertEquals("notification_action", decoded.getString("entry"))
+        assertEquals("rejected", decoded.getString("outcome"))
+        assertEquals("notification_not_covered", decoded.getString("reason"))
+        assertEquals("notification", decoded.getString("reasonCategory"))
+        assertFalse(exported.contains("private notification"))
+        assertFalse(exported.contains("packageName"))
+        assertFalse(exported.contains("source"))
+    }
+
+    @Test
     fun lockedNotificationAdmissionFailureIsClassifiedInTheExportedReport() {
         val operationId = "notification-replacement-01"
         val record = FailureDiagnostics.notificationAdmissionRejectedRecord(

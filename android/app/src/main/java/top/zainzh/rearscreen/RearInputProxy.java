@@ -8,6 +8,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /** Session-scoped rear input relay running as the Shizuku shell user. */
 final class RearInputProxy {
@@ -20,10 +21,14 @@ final class RearInputProxy {
     interface LifecycleReceipt { boolean record(String state, String id, long generation, int task, int display); }
     private static final java.util.concurrent.atomic.AtomicLong generationSequence = new java.util.concurrent.atomic.AtomicLong();
     private final Guard guard;
+    private final Supplier<String> forcedTouchDevicePathProvider;
     private volatile Session current;
-    private String labForcedTouchDevicePath;
     private volatile String lastStatus = "{\"state\":\"stopped\"}";
-    RearInputProxy(Guard guard) { this.guard = guard; }
+    RearInputProxy(Guard guard) { this(guard, () -> null); }
+    RearInputProxy(Guard guard, Supplier<String> forcedTouchDevicePathProvider) {
+        this.guard = guard;
+        this.forcedTouchDevicePathProvider = forcedTouchDevicePathProvider;
+    }
     private static boolean waitForProcess(Process process, long milliseconds) throws InterruptedException {
         long deadline = SystemClock.uptimeMillis() + milliseconds;
         do {
@@ -35,11 +40,6 @@ final class RearInputProxy {
     }
     synchronized String start(String path, int task, IBinder owner) throws Exception {
         return start(path, task, owner, RearDisplay.requireId());
-    }
-    synchronized String startLab(String path, int task, IBinder owner, String forcedTouchDevicePath) throws Exception {
-        labForcedTouchDevicePath = forcedTouchDevicePath;
-        try { return start(path, task, owner, RearDisplay.requireId()); }
-        finally { labForcedTouchDevicePath = null; }
     }
     synchronized String start(String path, int task, IBinder owner, int display) throws Exception {
         return start(path, task, owner, display, null);
@@ -103,8 +103,10 @@ final class RearInputProxy {
                 if (lifecycle != null) lifecycle.record("UNKNOWN", "", 0L, task, display);
                 throw new IllegalStateException("controlled_start_reader_busy");
             }
+            String forcedTouchDevicePath = BuildConfig.LAB_DIAGNOSTICS
+                    ? forcedTouchDevicePathProvider.get() : null;
             next = new Session(file.getPath(), task, owner, display, feedback, viewport, menu,
-                    contentRotation, acceptedInteraction, lifecycle, labForcedTouchDevicePath);
+                    contentRotation, acceptedInteraction, lifecycle, forcedTouchDevicePath);
             current = next;
             if (lifecycle != null && !lifecycle.record("ALLOCATED", next.id, next.generation, task, display))
                 throw new IOException("reader_allocation_receipt_rejected");
@@ -590,7 +592,9 @@ final class RearInputProxy {
                 } catch (Exception e) { close(e.toString()); }
             }, 500, 500, TimeUnit.MILLISECONDS);
             if (wallpaperTouch == null) {
-                if (!started.await(3500, TimeUnit.MILLISECONDS) || !ready || closed)
+                long startupTimeoutMs = top.zainzh.rearscreen.lab.LabShellOverrides
+                        .resolveVerificationTimeout(3500L);
+                if (!started.await(startupTimeoutMs, TimeUnit.MILLISECONDS) || !ready || closed)
                     throw new IOException("Rear grab failed: " + reason);
             } else {
                 while (!started.await(100, TimeUnit.MILLISECONDS)) {

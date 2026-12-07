@@ -102,7 +102,54 @@ public final class TaskServiceManager {
         return BIND_TIMEOUT_MS;
     }
 
-    public static boolean isRoot(Context context) { return PrivilegeMode.read(context) == PrivilegeMode.ROOT; }
+    public static void applyLabOverridesIfEnabled(Context context) {
+        if (!BuildConfig.LAB_DIAGNOSTICS || context == null) return;
+        INSTANCE.onMain(() -> INSTANCE.applyLabOverrides(context));
+    }
+
+    private void applyLabOverrides(Context supplied) {
+        initialize(supplied);
+        RearDisplay.invalidateSelectionCache();
+        syncLabOverridesToShell();
+        PrivilegeMode requested = preferredMode(context);
+        if (requested != mode) {
+            changeMode(context, requested, error -> {
+                if (error == null) syncLabOverridesToShell();
+            }, false);
+        }
+    }
+
+    private void syncLabOverridesToShell() {
+        if (!BuildConfig.LAB_DIAGNOSTICS || context == null) return;
+        ITaskService service = peekConnectedService();
+        if (service == null) return;
+        try {
+            LabCompatibilityOverrides overrides = LabCompatibilityOverridesRuntime.current(context);
+            String payload = new JSONObject()
+                    .put("forcedRearDisplayId", overrides.getForcedRearDisplayId() == null
+                            ? JSONObject.NULL : overrides.getForcedRearDisplayId())
+                    .put("forcedTouchDevicePath", overrides.getForcedTouchDevicePath() == null
+                            ? JSONObject.NULL : overrides.getForcedTouchDevicePath())
+                    .put("inputRoutingOverride", overrides.getInputRoutingOverride().name())
+                    .put("verificationTimeoutMultiplier", overrides.getVerificationTimeoutMultiplier())
+                    .toString();
+            String encoded = android.util.Base64.encodeToString(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    android.util.Base64.NO_WRAP);
+            String command = "printf '%s' '" + encoded + "' | base64 -d > "
+                    + top.zainzh.rearscreen.lab.LabShellOverrides.FILE_PATH + " && chmod 644 "
+                    + top.zainzh.rearscreen.lab.LabShellOverrides.FILE_PATH;
+            if (!service.executeShellCommand(command) || !isConnectedServiceCurrent(service))
+                Log.w(TAG, "lab_override_shell_sync_failed");
+        } catch (Exception unavailable) {
+            Log.w(TAG, "lab_override_shell_sync_failed type=" + unavailable.getClass().getSimpleName());
+        }
+    }
+
+    public static boolean isRoot(Context context) {
+        if (!BuildConfig.LAB_DIAGNOSTICS) return PrivilegeMode.read(context) == PrivilegeMode.ROOT;
+        INSTANCE.initialize(context);
+        return INSTANCE.mode == PrivilegeMode.ROOT;
+    }
 
     /** Debug DUMP-protected peek only: never initializes, binds, reconnects, or changes privilege state. */
     static ITaskService peekConnectedServiceForDebug() {
@@ -211,7 +258,7 @@ public final class TaskServiceManager {
         ITaskService service = peekConnectedService();
         if (service == null) return null;
         long epochSeconds = Math.max(0L, startedAtMs / 1000L);
-        String command = "logcat -d -v threadtime -T " + epochSeconds + ".000";
+        String command = "logcat -d -v epoch -T " + epochSeconds + ".000";
         try {
             String result = service.executeShellCommandWithResult(command);
             return isConnectedServiceCurrent(service) ? result : null;
@@ -276,9 +323,12 @@ public final class TaskServiceManager {
     }
 
     static void switchMode(Context context, PrivilegeMode next, Consumer<String> completion) {
-        INSTANCE.onMain(() -> INSTANCE.changeMode(context, next, completion));
+        INSTANCE.onMain(() -> INSTANCE.changeMode(context, next, completion, true));
     }
     private void changeMode(Context supplied, PrivilegeMode next, Consumer<String> completion) {
+        changeMode(supplied, next, completion, true);
+    }
+    private void changeMode(Context supplied, PrivilegeMode next, Consumer<String> completion, boolean persistChoice) {
         initialize(supplied);
         if (next == mode) { completion.accept(null); return; }
         if (!PrivilegeOperations.beginSwitch()) { completion.accept("busy"); return; }
@@ -329,7 +379,9 @@ public final class TaskServiceManager {
                     if (notify) for (ServiceConnection owner : new ArrayList<>(consumers.keySet())) {
                         if (consumers.containsKey(owner)) owner.onServiceDisconnected(component);
                     }
-                    mode = next; mode.save(context); backend = createBackend(); failures = 0;
+                    mode = next;
+                    if (persistChoice) mode.save(context);
+                    backend = createBackend(); failures = 0;
                     state = PrivilegeBackend.State.DISCONNECTED;
                     completion.accept(null);
                 } finally { PrivilegeOperations.endSwitch(); }
@@ -475,6 +527,7 @@ public final class TaskServiceManager {
         recordConnection(FailureDiagnostics.Stage.SERVICE_READY, FailureDiagnostics.Outcome.COMPLETED,
                 FailureDiagnostics.Reason.UNKNOWN, connectedBackend(ITaskService.Stub.asInterface(service)));
         connectionOperationId = null;
+        syncLabOverridesToShell();
         Log.i(TAG, "bind_ready generation=" + attempt + " elapsed_ms="
                 + (SystemClock.elapsedRealtime() - bindStartedAt) + " owners=" + consumers.size());
         for (ServiceConnection consumer : new ArrayList<>(consumers.keySet())) {

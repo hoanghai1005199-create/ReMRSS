@@ -1,5 +1,9 @@
 package top.zainzh.rearscreen.lab
 
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+
 /** Selects only timestamped ReMRSS or rear-display system logcat rows in one capture window. */
 class LabSessionLogcatFilter {
     data class Result(
@@ -26,7 +30,8 @@ class LabSessionLogcatFilter {
         }
     }
 
-    private val threadTimeLine = Regex("^(\\d{10}(?:\\.\\d{1,3})?)\\s+(\\d+)\\s+(\\d+)\\s+(?:(top\\.zainzh\\.rearscreen(?:\\.[A-Za-z0-9_]+)*)\\s+)?([VDIWEAF])\\s+([^:\\s]+):\\s?(.*)$")
+    private val epochLine = Regex("^(\\d{10}(?:\\.\\d{1,9})?)\\s+(\\d+)\\s+(\\d+)\\s+(?:(top\\.zainzh\\.rearscreen(?:\\.[A-Za-z0-9_]+)*)\\s+)?([VDIWEAF])\\s+([^:\\s]+):\\s?(.*)$")
+    private val threadTimeLine = Regex("^(\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3})\\s+(\\d+)\\s+(\\d+)\\s+(?:(top\\.zainzh\\.rearscreen(?:\\.[A-Za-z0-9_]+)*)\\s+)?([VDIWEAF])\\s+([^:\\s]+):\\s?(.*)$")
 
     fun filter(logcat: String, startedAtMs: Long, endedAtMs: Long): Result {
         require(endedAtMs >= startedAtMs) { "endedAtMs must not precede startedAtMs" }
@@ -35,13 +40,16 @@ class LabSessionLogcatFilter {
         val selected = mutableListOf<ParsedLine>()
         logcat.lineSequence().forEach { line ->
             if (line.isBlank()) return@forEach
-            val match = threadTimeLine.matchEntire(line)
-            if (match == null) {
+            val epochMatch = epochLine.matchEntire(line)
+            val threadMatch = if (epochMatch == null) threadTimeLine.matchEntire(line) else null
+            if (epochMatch == null && threadMatch == null) {
                 thirdParty++
                 return@forEach
             }
+            val match = epochMatch ?: checkNotNull(threadMatch)
             val timestamp = match.groupValues[1]
-            val timestampMs = (timestamp.toDouble() * 1000).toLong()
+            val timestampMs = if (epochMatch != null) parseEpochTimestamp(timestamp)
+                else parseThreadtimeTimestamp(timestamp, startedAtMs)
             if (timestampMs !in startedAtMs..endedAtMs) {
                 outsideWindow++
                 return@forEach
@@ -66,6 +74,29 @@ class LabSessionLogcatFilter {
     }
 
     private fun isStateLine(message: String): Boolean = STATE_WORDS.any { message.contains(it, ignoreCase = true) }
+
+    private fun parseEpochTimestamp(timestamp: String): Long {
+        val secondsPart = timestamp.substringBefore('.')
+        val fractionPart = timestamp.substringAfter('.', "").padEnd(3, '0').take(3)
+        return secondsPart.toLong() * 1000L + fractionPart.toInt()
+    }
+
+    private fun parseThreadtimeTimestamp(timestamp: String, startedAtMs: Long): Long {
+        val month = timestamp.substring(0, 2).toInt()
+        val day = timestamp.substring(3, 5).toInt()
+        val hour = timestamp.substring(6, 8).toInt()
+        val minute = timestamp.substring(9, 11).toInt()
+        val second = timestamp.substring(12, 14).toInt()
+        val millis = timestamp.substring(15, 18).toInt()
+        val zone = ZoneId.systemDefault()
+        val referenceYear = Instant.ofEpochMilli(startedAtMs).atZone(zone).year
+        return (referenceYear - 1..referenceYear + 1).mapNotNull { year ->
+            runCatching {
+                LocalDateTime.of(year, month, day, hour, minute, second, millis * 1_000_000)
+                    .atZone(zone).toInstant().toEpochMilli()
+            }.getOrNull()
+        }.minByOrNull { kotlin.math.abs(it - startedAtMs) } ?: startedAtMs
+    }
 
     companion object {
         private val APP_TAG_PREFIXES = listOf("ReMRSS", "MRSS", "RearScreen", "TaskService", "VirtualRear")

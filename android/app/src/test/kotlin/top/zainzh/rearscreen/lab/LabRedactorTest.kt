@@ -59,6 +59,23 @@ Phone +1 415 555 1320
         assertEquals(expected.getJSONObject("counts").toString(), JSONObject(actual.countsByRule).toString())
     }
 
+    @Test fun redactsFailureDiagnosticsWithoutChangingStructuredTimestamps() {
+        val timestamp = 1_700_000_000_000L
+        val input = """{"timestampMs":$timestamp,"windowStartMs":1699999990000,"durationMs":10000,"phone":13800138000,"imei":123456789012345,"Authorization":"Bearer secret-token","android.text":"private message","ClipData":"clipboard secret","records":[{"message":"caller phone 13800138000"}]}"""
+
+        val redacted = LabRedactor.redact(input).text
+        val parsed = JSONObject(redacted)
+
+        assertEquals(timestamp, parsed.getLong("timestampMs"))
+        assertEquals(1_699_999_990_000L, parsed.getLong("windowStartMs"))
+        assertEquals(10_000L, parsed.getLong("durationMs"))
+        assertEquals("[REDACTED_PHONE]", parsed.getString("phone"))
+        assertEquals("[REDACTED_DEVICE_ID]", parsed.getString("imei"))
+        assertEquals("[REDACTED_NOTIFICATION]", parsed.getString("android.text"))
+        assertEquals("[REDACTED_CLIPBOARD]", parsed.getString("ClipData"))
+        assertFalse(parsed.has("Authorization"))
+    }
+
     private fun findRepositoryRoot(): File {
         var current: File? = File(System.getProperty("user.dir"))
         while (current != null && !File(current, "tools/lab_bundle/redaction.py").exists()) current = current.parentFile
