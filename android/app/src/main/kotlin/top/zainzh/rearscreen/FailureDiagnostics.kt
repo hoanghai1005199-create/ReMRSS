@@ -76,6 +76,7 @@ internal object FailureDiagnostics {
             .put("stage", stage.name.lowercase())
             .put("outcome", outcome.name.lowercase())
             .put("reason", reason.name.lowercase())
+            .put("reasonCategory", reasonCategory(reason))
             .apply { selectedBackend?.let { put("selectedBackend", it.name.lowercase()) } }
             .apply { actualBackend?.let { put("actualBackend", it.name.lowercase()) } }
             .apply { selectedCastMode?.let { put("selectedCastMode", it.name.lowercase()) } }
@@ -98,6 +99,7 @@ internal object FailureDiagnostics {
             .put("feature", feature.name.lowercase())
             .put("entry", entry.name.lowercase())
             .put("reason", reason.name.lowercase())
+            .put("reasonCategory", reasonCategory(reason))
             .put("bucketStartMs", bucketStartMs)
             .put("windowStartMs", windowStartMs)
             .put("windowEndMs", windowEndMs)
@@ -326,6 +328,36 @@ internal object FailureDiagnostics {
     /** Produces the same typed failure payload embedded in the user's shared report. */
     internal fun reportRecords(records: List<Record>): JSONArray = JSONArray().apply {
         records.forEach { put(it.toJson()) }
+    }
+
+    /** Stable, content-free reason class used by diagnostics export and coverage contracts. */
+    internal fun reasonCategory(reason: Reason): String = when (reason) {
+        Reason.UNSUPPORTED_ARCHIVE -> "archive"
+        Reason.PERMISSION_DENIED, Reason.AUTHORIZATION_REQUIRED, Reason.MOD_PERMISSION_REJECTED -> "permission"
+        Reason.SERVICE_DISCONNECTED, Reason.BIND_FAILED, Reason.BACKEND_UNAVAILABLE,
+        Reason.MOD_RUNTIME_DISCONNECTED -> "service"
+        Reason.CAPABILITY_UNAVAILABLE, Reason.OCCUPANCY_UNKNOWN, Reason.POLICY_DISABLED,
+        Reason.CAPSULE_ROUTED -> "capability"
+        Reason.RESOURCE_BUSY, Reason.CHARGING_DISCONNECTED, Reason.DUPLICATE_TRIGGER -> "resource"
+        Reason.TIMEOUT -> "timeout"
+        Reason.VALIDATION_FAILED, Reason.MOD_SIGNATURE_INVALID, Reason.MOD_PACKAGE_REJECTED,
+        Reason.MOD_AUTHOR_CHANGED -> "validation"
+        Reason.STORAGE_FAILED, Reason.BACKUP_INCOMPLETE, Reason.RESTORE_CONFLICT,
+        Reason.CONFIGURATION_SAVED_ONLY -> "storage"
+        Reason.PREVIEW_UNAVAILABLE, Reason.PREVIEW_READ_FAILED, Reason.PREVIEW_DECODE_FAILED -> "preview"
+        Reason.UNKNOWN -> "unknown"
+        Reason.ENCODER_FAILED -> "encoding"
+        Reason.DISPLAY_UNSUPPORTED, Reason.DISPLAY_CONDITION_UNMET -> "display"
+        Reason.CONFIGURATION_REJECTED, Reason.READ_BACK_MISMATCH -> "configuration"
+        Reason.NOTIFICATION_CALLBACK, Reason.NOTIFICATION_ONGOING, Reason.NOTIFICATION_SELF,
+        Reason.NOTIFICATION_NOT_SELECTED, Reason.NOTIFICATION_DND, Reason.NOTIFICATION_NOT_COVERED,
+        Reason.NOTIFICATION_AUTOGROUP, Reason.NOTIFICATION_DISPLAY_FAILED,
+        Reason.NOTIFICATION_PROCESSING_FAILED -> "notification"
+        Reason.CAPTURE_FAILED -> "capture"
+        Reason.DECODE_FAILED -> "decoding"
+        Reason.SHELL_FAILED -> "shell"
+        Reason.MOD_RUNTIME_SCRIPT_ERROR, Reason.MOD_RUNTIME_LIMIT, Reason.MOD_RUNTIME_FAILURE -> "mod_runtime"
+        Reason.MOD_UNINSTALL_BLOCKED, Reason.MOD_UNINSTALL_FAILED -> "mod_uninstall"
     }
 
     /** A locked-notification host that fails its final admission gate never became visible. */
