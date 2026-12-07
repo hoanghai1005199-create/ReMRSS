@@ -63,10 +63,20 @@ class AndroidDownloadsSink(private val context: Context) : DownloadsSink {
             if (context.contentResolver.update(uri, values, null, null) == 0) {
                 throw IllegalStateException("Unable to publish public download")
             }
+            val actualFileName = context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME))
+                else null
+            } ?: throw IllegalStateException("Unable to read the public download filename")
+            return LabDownloadResult(actualFileName, "Download/ReMRSS-Lab/$actualFileName", uri)
         } catch (error: Exception) {
             context.contentResolver.delete(uri, null, null)
             throw error
         }
-        return LabDownloadResult(fileName, "Download/ReMRSS-Lab/$fileName", uri)
     }
 }

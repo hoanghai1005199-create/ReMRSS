@@ -12,6 +12,9 @@ import java.util.concurrent.*;
 import java.io.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import top.zainzh.rearscreen.lab.InputRouting;
+import top.zainzh.rearscreen.lab.LabCompatibilityOverrides;
+import top.zainzh.rearscreen.lab.LabShellOverrides;
 
 /** Owns a virtual display and presents its Surface on the physical rear display. */
 final class RearVirtualCast {
@@ -884,6 +887,11 @@ final class RearVirtualCast {
             beginning = true;
             RearInputProxy.WallpaperTouch wallpaperTouch = null;
             try {
+            boolean routeInput = startInput;
+            if (startInput && BuildConfig.LAB_DIAGNOSTICS) {
+                routeInput = LabCompatibilityOverrides.resolveInputRouting(
+                        LabShellOverrides.current(), InputRouting.INPUT_PROXY) == InputRouting.INPUT_PROXY;
+            }
             ensureControlledStartCurrent("begin");
             if (coordinatorOwnerGeneration > 0L) {
                 String sourceBase = task > 0 ? service.getTaskBaseComponent(task, 0) : null;
@@ -966,7 +974,7 @@ final class RearVirtualCast {
             // This is an additional replacement identity signal, not a new precondition for
             // legacy casting. A controlled replacement fails closed if this read is unavailable.
             baseComponent = service.getTaskBaseComponent(task, display);
-            if (startInput && keyboard != null && coordinatorOwnerGeneration == 0L
+            if (routeInput && keyboard != null && coordinatorOwnerGeneration == 0L
                     && component == null && task > 0 && baseComponent != null) {
                 try {
                     boolean restored = RearImeStartupFocus.prepare(display, displayName, task,
@@ -982,7 +990,7 @@ final class RearVirtualCast {
                             + " state=unavailable reason=" + root(unavailable).getClass().getSimpleName());
                 }
             }
-            if (startInput) {
+            if (routeInput) {
                 ensureControlledStartCurrent("before_reader_start");
                 if (physicalReaderLifecycle != null && !recordReaderLifecycle("REQUESTED", "", 0L))
                     throw new IOException("physical_reader_request_receipt_rejected");
@@ -1007,8 +1015,12 @@ final class RearVirtualCast {
             } else {
                 if (physicalReaderLifecycle != null && !recordReaderLifecycle("NO_READER", "", 0L))
                     throw new IOException("physical_no_reader_receipt_rejected");
-                phase = "candidate_output";
-                timer.schedule(() -> expireCandidate(this), 15, TimeUnit.SECONDS);
+                if (startInput) {
+                    activate();
+                } else {
+                    phase = "candidate_output";
+                    timer.schedule(() -> expireCandidate(this), 15, TimeUnit.SECONDS);
+                }
             }
             android.util.Log.i("RearVirtualCast", status());
             } finally {

@@ -2,7 +2,11 @@ package top.zainzh.rearscreen.lab
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
 import top.zainzh.rearscreen.BuildConfig
+import top.zainzh.rearscreen.TaskServiceManager
 
 enum class InputRoutingOverride { DEFAULT, FORCE_INPUT_PROXY, FORCE_DIRECT_TOUCH }
 enum class InputRouting { INPUT_PROXY, DIRECT_TOUCH }
@@ -29,8 +33,8 @@ data class LabCompatibilityOverrides(
 ) {
     init {
         require(forcedRearDisplayId == null || forcedRearDisplayId > 0) { "Rear display ID must be positive" }
-        require(forcedTouchDevicePath == null || forcedTouchDevicePath.startsWith("/dev/input/")) {
-            "Touch device path must be under /dev/input"
+        require(forcedTouchDevicePath == null || forcedTouchDevicePath.matches(Regex("/dev/input/event\\d+"))) {
+            "Touch device path must name an input event node"
         }
         require(verificationTimeoutMultiplier in 1..3) { "Verification timeout multiplier must be 1, 2 or 3" }
     }
@@ -109,6 +113,57 @@ data class LabCompatibilityOverrides(
             require(baseTimeoutMs >= 0) { "Timeout must not be negative" }
             return Math.multiplyExact(baseTimeoutMs, overrides.verificationTimeoutMultiplier.toLong())
         }
+
+        /** Candidate IDs accepted from the app's structured display inventory or a dumpsys display dump. */
+        @JvmStatic fun parseDiscoveredDisplayCandidates(rawJsonOrDumpsys: String?): List<Int> {
+            val raw = rawJsonOrDumpsys?.trim().orEmpty()
+            if (raw.isEmpty()) return emptyList()
+            val json = parseJsonValue(raw)
+            if (json is JSONObject) {
+                json.optJSONArray("displays")?.let { rows ->
+                    return (0 until rows.length()).mapNotNull { index ->
+                        rows.optJSONObject(index)?.optInt("id", -1)?.takeIf { it > 0 }
+                    }.distinct()
+                }
+            } else if (json is JSONArray) {
+                return (0 until json.length()).mapNotNull { index ->
+                    json.optJSONObject(index)?.optInt("id", -1)?.takeIf { it > 0 }
+                }.distinct()
+            }
+            val displayId = Regex("(?i)\\b(?:displayId|display)\\s*(?:[:=#]\\s*|\\s+)(\\d+)\\b")
+            return displayId.findAll(raw).mapNotNull { it.groupValues[1].toIntOrNull()?.takeIf { id -> id > 0 } }
+                .distinct().toList()
+        }
+
+        /** Touch nodes from structured inventory JSON or `getevent -pl`; only event nodes are exposed. */
+        @JvmStatic fun parseDiscoveredTouchCandidates(rawJsonOrGetevent: String?): List<String> {
+            val raw = rawJsonOrGetevent?.trim().orEmpty()
+            if (raw.isEmpty()) return emptyList()
+            val json = parseJsonValue(raw)
+            val paths = mutableListOf<String>()
+            when (json) {
+                is JSONObject -> listOf("devices", "candidates", "touchDevices").forEach { key ->
+                    json.optJSONArray(key)?.let { rows ->
+                        for (index in 0 until rows.length()) {
+                            val row = rows.opt(index)
+                            val path = if (row is JSONObject) row.optString("path",
+                                row.optString("devicePath", row.optString("node", ""))) else row as? String
+                            path?.let(paths::add)
+                        }
+                    }
+                }
+                is JSONArray -> for (index in 0 until json.length()) {
+                    val row = json.opt(index)
+                    val path = if (row is JSONObject) row.optString("path",
+                        row.optString("devicePath", row.optString("node", ""))) else row as? String
+                    path?.let(paths::add)
+                }
+            }
+            if (paths.isEmpty()) Regex("/dev/input/event\\d+").findAll(raw).forEach { paths += it.value }
+            return paths.filter { it.matches(Regex("/dev/input/event\\d+")) }.distinct()
+        }
+
+        private fun parseJsonValue(raw: String): Any? = runCatching { JSONTokener(raw).nextValue() }.getOrNull()
     }
 }
 
@@ -169,14 +224,19 @@ class SharedPreferencesLabOverrideBackend(context: Context) : LabOverrideBackend
     companion object { const val PREFERENCES_NAME = "remrss_lab_overrides" }
 }
 
-class LabOverrideStore(private val backend: LabOverrideBackend) {
-    constructor(context: Context) : this(SharedPreferencesLabOverrideBackend(context))
+class LabOverrideStore @JvmOverloads constructor(
+    private val backend: LabOverrideBackend,
+    private val onChanged: () -> Unit = {},
+) {
+    constructor(context: Context) : this(SharedPreferencesLabOverrideBackend(context), {
+        TaskServiceManager.applyLabOverridesIfEnabled(context.applicationContext)
+    })
 
     fun current(): LabCompatibilityOverrides {
         val stored = backend.readAll()
         return LabCompatibilityOverrides(
             forcedRearDisplayId = stored.int("forcedRearDisplayId")?.takeIf { it > 0 },
-            forcedTouchDevicePath = stored.string("forcedTouchDevicePath")?.takeIf { it.startsWith("/dev/input/") },
+            forcedTouchDevicePath = stored.string("forcedTouchDevicePath")?.takeIf { it.matches(Regex("/dev/input/event\\d+")) },
             inputRoutingOverride = stored.enum("inputRoutingOverride", InputRoutingOverride.DEFAULT),
             castModeOverride = stored.enum("castModeOverride", CastModeOverride.DEFAULT),
             densityCompatOverride = stored.enum("densityCompatOverride", TriStateOverride.DEFAULT),
@@ -199,9 +259,13 @@ class LabOverrideStore(private val backend: LabOverrideBackend) {
         if (overrides.privilegeBackendOverride != PrivilegeBackendOverride.DEFAULT) stored["privilegeBackendOverride"] = overrides.privilegeBackendOverride.name
         if (overrides.verificationTimeoutMultiplier != 1) stored["verificationTimeoutMultiplier"] = overrides.verificationTimeoutMultiplier
         backend.replace(stored)
+        onChanged()
     }
 
-    fun resetAll() = backend.clear()
+    fun resetAll() {
+        backend.clear()
+        onChanged()
+    }
 
     fun activeOverrides(): List<LabOverrideEntry> {
         val value = current()

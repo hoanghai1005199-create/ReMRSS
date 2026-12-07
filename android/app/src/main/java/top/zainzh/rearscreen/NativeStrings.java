@@ -1,15 +1,21 @@
 package top.zainzh.rearscreen;
 
 import android.content.Context;
+import java.util.function.IntFunction;
 
 final class NativeStrings {
     static String get(Context context, String key) {
+        return get(context, key, context::getString);
+    }
+
+    static String get(Context context, String key, IntFunction<String> stringResolver) {
         if (key.startsWith("lab_")) {
             int labResource = context.getResources().getIdentifier(key, "string", context.getPackageName());
-            if (labResource != 0) return context.getString(labResource);
+            if (labResource != 0) return stringResolver.apply(labResource);
         }
         int id;
         switch (key) {
+            case "app_name_compatibility": id = R.string.app_name_compatibility; break;
             case "check_updates": id = R.string.ui_check_updates; break;
             case "update_proxy": id = R.string.ui_update_proxy; break;
             case "update_proxy_help": id = R.string.ui_update_proxy_help; break;
@@ -165,6 +171,6 @@ final class NativeStrings {
             case "privilege_tutorial_root": id = R.string.privilege_tutorial_root; break;
             default: return key;
         }
-        return context.getString(id);
+        return stringResolver.apply(id);
     }
 }

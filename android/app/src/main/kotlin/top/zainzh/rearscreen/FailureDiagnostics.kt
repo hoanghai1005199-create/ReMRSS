@@ -376,6 +376,23 @@ internal object FailureDiagnostics {
         evidence = emptySet(),
     )
 
+    /** Records a typed, content-free rejection from notification replacement admission. */
+    @JvmStatic
+    fun notificationReplacementRejectedRecord(
+        operationId: String,
+        reason: Reason,
+        timestampMs: Long = System.currentTimeMillis(),
+    ) = Record(
+        operationId = operationId,
+        timestampMs = timestampMs,
+        feature = Feature.NOTIFICATION,
+        entry = Entry.NOTIFICATION_ACTION,
+        stage = Stage.RENDER,
+        outcome = Outcome.REJECTED,
+        reason = reason,
+        evidence = emptySet(),
+    )
+
     private data class Ledger(
         val records: List<Record> = emptyList(),
         val aggregates: List<AggregateRecord> = emptyList(),

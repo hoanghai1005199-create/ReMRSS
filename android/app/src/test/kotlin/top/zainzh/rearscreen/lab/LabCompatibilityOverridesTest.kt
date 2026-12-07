@@ -140,4 +140,29 @@ class LabCompatibilityOverridesTest {
         assertEquals(LabCompatibilityOverrides(), store.current())
         assertTrue(store.activeOverrides().isEmpty())
     }
+
+    @Test fun parsesDiscoveredDisplayAndTouchCandidatesFromRealInventoryShapes() {
+        val displayJson = """{"displays":[{"id":0,"type":1,"width":1080,"height":2400},{"id":2,"type":1,"width":800,"height":480},{"id":3,"type":0,"unique":"local:rear","width":800,"height":480}]}"""
+        val displayDump = "Display 4: mDisplayInfo=DisplayInfo{displayId 4, 800 x 480}\nDisplay 0: mDisplayInfo=DisplayInfo{displayId 0}"
+        val touchJson = """{"devices":[{"path":"/dev/input/event3"},{"devicePath":"/dev/input/event4"}]}"""
+        val getevent = "add device 1: /dev/input/event1\n  name: \"Touch panel\"\nadd device 2: /dev/input/event7"
+
+        assertEquals(listOf(2, 3), LabCompatibilityOverrides.parseDiscoveredDisplayCandidates(displayJson))
+        assertEquals(listOf(4), LabCompatibilityOverrides.parseDiscoveredDisplayCandidates(displayDump))
+        assertEquals(listOf("/dev/input/event3", "/dev/input/event4"), LabCompatibilityOverrides.parseDiscoveredTouchCandidates(touchJson))
+        assertEquals(listOf("/dev/input/event1", "/dev/input/event7"), LabCompatibilityOverrides.parseDiscoveredTouchCandidates(getevent))
+    }
+
+    @Test fun shellOverridePayloadValidatesTouchAndTimeoutValues() {
+        val parsed = LabShellOverrides.parse(
+            """{"forcedRearDisplayId":2,"forcedTouchDevicePath":"/dev/input/event4","inputRoutingOverride":"FORCE_DIRECT_TOUCH","verificationTimeoutMultiplier":3}"""
+        )
+
+        assertEquals(2, parsed.forcedRearDisplayId)
+        assertEquals("/dev/input/event4", parsed.forcedTouchDevicePath)
+        assertEquals(InputRoutingOverride.FORCE_DIRECT_TOUCH, parsed.inputRoutingOverride)
+        assertEquals(3, parsed.verificationTimeoutMultiplier)
+        assertEquals(LabCompatibilityOverrides(), LabShellOverrides.parse("not json"))
+        assertEquals(LabCompatibilityOverrides(), LabShellOverrides.parse("""{"forcedRearDisplayId":2} trailing"""))
+    }
 }

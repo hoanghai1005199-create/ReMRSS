@@ -747,7 +747,9 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
                     int layoutDpi = RearCastCompatibility.layoutDensity(compatibility, dpi,
                             RearDensityPreferences.layoutDensity(VirtualRearHostActivity.this, pkg),
                             getIntent().getBooleanExtra("explicitDpi", false));
-                    RearPresentationPreferences.Selection presentation = RearPresentationPreferences.read(VirtualRearHostActivity.this, pkg);
+                    RearPresentationPreferences.Selection presentation = RearPresentationPreferences.read(
+                            VirtualRearHostActivity.this, pkg,
+                            RearPresentationPreferences.mainDisplayRotation(VirtualRearHostActivity.this));
                     boolean requestedFull = getIntent().hasExtra("fullViewport")
                             ? getIntent().getBooleanExtra("fullViewport", false) : presentation.full;
                     if (compatibility || requestedFull || layoutDpi != dpi)
@@ -847,7 +849,8 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
                 candidateDensity = RearCastCompatibility.layoutDensity(candidateCompatibility, requestedDensity,
                         RearDensityPreferences.layoutDensity(VirtualRearHostActivity.this, pkg), explicitDpi);
                 RearPresentationPreferences.Selection presentation = RearPresentationPreferences.read(
-                        VirtualRearHostActivity.this, pkg);
+                        VirtualRearHostActivity.this, pkg,
+                        RearPresentationPreferences.mainDisplayRotation(VirtualRearHostActivity.this));
                 candidateFull = intent.hasExtra("fullViewport") ? requestedFull : presentation.full;
                 plan = new JSONObject(remote.getRearCastRenderPlan(candidateTask, candidateComponent,
                         candidateDensity, candidateCompatibility, candidateFull));
@@ -2148,10 +2151,13 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
 
     private void beginNotificationReplacement(RearCastNotification.Message message, String previous, int generation,
             android.service.notification.StatusBarNotification source) {
+        String operation = java.util.UUID.randomUUID().toString();
         ITaskService backend = service;
         JSONObject old = activeSessionStatus;
         if (backend == null || old == null || !previous.equals(old.optString("id"))
                 || candidateOperationId != null || candidateOutput != null || resizing || menuVisible || menuBusy) {
+            recordNotificationReplacementRejection(operation, backend == null
+                    ? FailureDiagnostics.Reason.SERVICE_DISCONNECTED : FailureDiagnostics.Reason.RESOURCE_BUSY);
             showCapsuleFeedback(R.string.rear_notification_open_busy);
             return;
         }
@@ -2159,16 +2165,17 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
         if ((!locked && !RearNotificationCastRequest.unlocked(this))
                 || (locked && source.getNotification().visibility == android.app.Notification.VISIBILITY_SECRET)
                 || (!locked && NotificationService.originalActivityAction(source) == null)) {
+            recordNotificationReplacementRejection(operation, FailureDiagnostics.Reason.NOTIFICATION_NOT_COVERED);
             showCapsuleFeedback(R.string.rear_notification_open_unavailable);
             return;
         }
         int rearId = old.optInt("rearDisplayId", -1);
         String identity = old.optString("rearIdentity", "");
         if (getDisplay() == null || getDisplay().getDisplayId() != rearId || identity.isEmpty()) {
+            recordNotificationReplacementRejection(operation, FailureDiagnostics.Reason.RESOURCE_BUSY);
             showCapsuleFeedback(R.string.rear_notification_open_busy);
             return;
         }
-        String operation = java.util.UUID.randomUUID().toString();
         java.util.function.BooleanSupplier ownerGate = () -> !ending && instance == this && previous.equals(session)
                 && generation == outputGeneration && operation.equals(candidateOperationId)
                 && !reconnecting
@@ -2196,7 +2203,8 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
                 boolean compatibility = labDensityCompatibility(RearDensityPreferences.enabled(this, request.packageName));
                 int layoutDpi = RearCastCompatibility.layoutDensity(compatibility, dpi,
                         RearDensityPreferences.layoutDensity(this, request.packageName), false);
-                RearPresentationPreferences.Selection presentation = RearPresentationPreferences.read(this, request.packageName);
+                RearPresentationPreferences.Selection presentation = RearPresentationPreferences.read(
+                        this, request.packageName, RearPresentationPreferences.mainDisplayRotation(this));
                 JSONObject plan = new JSONObject(backend.getRearNotificationRenderPlan(
                         request.packageName, layoutDpi, compatibility, presentation.full));
                 RearCastViewport render = RearCastGeometry.decode(plan.toString());
@@ -2213,6 +2221,12 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
                 main.post(() -> { if (candidateNotification == request) abortCandidate("notification_plan_failed"); });
             }
         });
+    }
+
+    private void recordNotificationReplacementRejection(String operationId, FailureDiagnostics.Reason reason) {
+        FailureDiagnostics.INSTANCE.record(this,
+                FailureDiagnostics.notificationReplacementRejectedRecord(
+                        operationId, reason, System.currentTimeMillis()));
     }
 
     private void showCapsuleFeedback(int label) {

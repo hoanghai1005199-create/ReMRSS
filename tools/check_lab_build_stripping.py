@@ -13,7 +13,6 @@ import xml.etree.ElementTree as ET
 
 LAB_PREFIX = "Ltop/zainzh/rearscreen/lab/"
 LAB_RESOURCE_MARKERS = (
-    b"app_name_compatibility",
     b"lab_disclaimer_title",
     b"lab_disclaimer_body",
     b"lab_updates_disabled_summary",
@@ -144,12 +143,17 @@ def check_apks(release_apk: Path, compat_apk: Path, use_sdk_tools: bool = True) 
     if compat_package != "top.zainzh.rearscreen.compat":
         raise AssertionError(f"compatibility applicationId is {compat_package!r}, expected top.zainzh.rearscreen.compat")
     release_manifest_lower = release_manifest.lower()
-    if "lab_diagnostics" in release_manifest_lower or "rearscreen.lab" in release_manifest_lower:
+    if ("top.zainzh.rearscreen.lab_diagnostics" in release_manifest_lower
+            or ".labbundles" in release_manifest_lower
+            or "rearscreen.lab" in release_manifest_lower):
         raise AssertionError("release Manifest contains a lab-only component or marker")
     if "mrss-compat" not in compat_schemes:
         raise AssertionError("compatibility Manifest does not declare the mrss-compat URI scheme")
-    if "lab_diagnostics" not in compat_manifest.lower():
+    if "top.zainzh.rearscreen.lab_diagnostics" not in compat_manifest.lower():
         raise AssertionError("compatibility Manifest does not declare the LAB_DIAGNOSTICS marker")
+    compat_manifest_lower = compat_manifest.lower()
+    if "androidx.core.content.fileprovider" not in compat_manifest_lower or ".labbundles" not in compat_manifest_lower:
+        raise AssertionError("compatibility Manifest does not declare the lab FileProvider")
     if "lab" not in compat_label.lower():
         raise AssertionError(f"compatibility app label is not visibly marked as lab: {compat_label!r}")
 

@@ -33,11 +33,24 @@ def fake_dex(descriptor: str) -> bytes:
     return bytes(dex)
 
 
-def fake_apk(path: Path, package: str, label: str, scheme: str, descriptors: list[str], lab_icon: bool) -> None:
+def fake_apk(path: Path, package: str, label: str, scheme: str, descriptors: list[str], lab_icon: bool,
+             include_provider: bool | None = None, include_lab_marker: bool | None = None) -> None:
+    include_provider = lab_icon if include_provider is None else include_provider
+    include_lab_marker = lab_icon if include_lab_marker is None else include_lab_marker
+    metadata = (
+        '<meta-data android:name="top.zainzh.rearscreen.LAB_DIAGNOSTICS" android:value="true"/>'
+        if include_lab_marker else ''
+    )
+    provider = (
+        '<provider android:name="androidx.core.content.FileProvider" '
+        'android:authorities="${applicationId}.labbundles" android:exported="false"/>'
+        if include_provider else ''
+    )
     manifest = f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">
       <application android:label="{label}" android:icon="{'@mipmap/ic_launcher_compat' if lab_icon else '@mipmap/ic_launcher'}">
         <activity android:name=".MainActivity"><intent-filter><data android:scheme="{scheme}"/></intent-filter></activity>
-        {'<meta-data android:name="top.zainzh.rearscreen.LAB_DIAGNOSTICS" android:value="true"/>' if lab_icon else ''}
+        {provider}
+        {metadata}
       </application>
     </manifest>'''
     with zipfile.ZipFile(path, "w") as apk:
@@ -91,6 +104,36 @@ class ApkContractTests(unittest.TestCase):
             fake_apk(compat, "top.zainzh.rearscreen.compat", "Yingqiao Lab", "mrss",
                      ["Ltop/zainzh/rearscreen/lab/LabDiagnosticsEntry;"], True)
             with self.assertRaisesRegex(AssertionError, "mrss-compat"):
+                gate.check_apks(release, compat, use_sdk_tools=False)
+
+    def test_rejects_lab_components_in_release_manifest(self):
+        for include_marker, include_provider in ((True, False), (False, True)):
+            with self.subTest(marker=include_marker, provider=include_provider):
+                with tempfile.TemporaryDirectory() as temporary:
+                    root = Path(temporary)
+                    release, compat = root / "release.apk", root / "compat.apk"
+                    fake_apk(release, "top.zainzh.rearscreen", "Yingqiao", "mrss", [], False,
+                             include_provider=include_provider, include_lab_marker=include_marker)
+                    fake_apk(compat, "top.zainzh.rearscreen.compat", "Yingqiao Lab", "mrss-compat",
+                             ["Ltop/zainzh/rearscreen/lab/LabDiagnosticsEntry;"], True)
+                    with self.assertRaisesRegex(AssertionError, "release Manifest"):
+                        gate.check_apks(release, compat, use_sdk_tools=False)
+
+    def test_requires_compatibility_provider_and_diagnostics_marker(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            release, compat = root / "release.apk", root / "compat.apk"
+            fake_apk(release, "top.zainzh.rearscreen", "Yingqiao", "mrss", [], False)
+            fake_apk(compat, "top.zainzh.rearscreen.compat", "Yingqiao Lab", "mrss-compat",
+                     ["Ltop/zainzh/rearscreen/lab/LabDiagnosticsEntry;"], True,
+                     include_provider=False)
+            with self.assertRaisesRegex(AssertionError, "FileProvider"):
+                gate.check_apks(release, compat, use_sdk_tools=False)
+
+            fake_apk(compat, "top.zainzh.rearscreen.compat", "Yingqiao Lab", "mrss-compat",
+                     ["Ltop/zainzh/rearscreen/lab/LabDiagnosticsEntry;"], True,
+                     include_lab_marker=False)
+            with self.assertRaisesRegex(AssertionError, "LAB_DIAGNOSTICS"):
                 gate.check_apks(release, compat, use_sdk_tools=False)
 
 

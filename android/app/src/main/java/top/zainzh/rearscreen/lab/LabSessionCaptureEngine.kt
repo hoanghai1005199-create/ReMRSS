@@ -1,9 +1,9 @@
 package top.zainzh.rearscreen.lab
 
-import android.os.Handler
-import android.os.Looper
 import org.json.JSONObject
 import java.time.Instant
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 const val MAX_SESSION_CAPTURE_DURATION_MS = 180_000L
 
@@ -14,12 +14,15 @@ fun interface LabSessionTimer {
 }
 
 class AndroidLabSessionTimer : LabSessionTimer {
-    private val handler = Handler(Looper.getMainLooper())
-
     override fun schedule(delayMs: Long, task: () -> Unit): LabSessionTimer.Cancellation {
-        val runnable = Runnable(task)
-        handler.postDelayed(runnable, delayMs)
-        return LabSessionTimer.Cancellation { handler.removeCallbacks(runnable) }
+        val scheduled = EXECUTOR.schedule(task, delayMs, TimeUnit.MILLISECONDS)
+        return LabSessionTimer.Cancellation { scheduled.cancel(false) }
+    }
+
+    companion object {
+        private val EXECUTOR = Executors.newSingleThreadScheduledExecutor { task ->
+            Thread(task, "lab-session-capture-timer").apply { isDaemon = true }
+        }
     }
 }
 
@@ -66,7 +69,7 @@ sealed interface LabSessionCaptureState {
 }
 
 /** A single bounded capture at a time; all device reads and time are injectable for deterministic JVM tests. */
-class LabSessionCaptureEngine(
+class LabSessionCaptureEngine @JvmOverloads constructor(
     private val source: LabSessionCaptureSource,
     private val clock: () -> Long,
     private val timer: LabSessionTimer,
@@ -76,19 +79,22 @@ class LabSessionCaptureEngine(
     private val activeOverridesProvider: LabActiveOverridesProvider = DefaultLabActiveOverridesProvider,
     private val logcatFilter: LabSessionLogcatFilter = LabSessionLogcatFilter(),
     private val packager: LabBundlePackager = LabBundlePackager(),
+    private val completionExecutor: (Runnable) -> Unit = { it.run() },
+    private val onAutoStopped: ((LabSessionCaptureState.COMPLETED) -> Unit)? = null,
 ) {
     private var startedAtMs: Long? = null
     private var beforeState: String? = null
     private val screenshots = mutableListOf<LabOptionalAttachment>()
     private var timerCancellation: LabSessionTimer.Cancellation? = null
     private var completed: LabSessionCaptureState.COMPLETED? = null
+    private var cancelled = false
+    private var pendingAutoStopped: LabSessionCaptureState.COMPLETED? = null
 
-    @Synchronized
     fun state(): LabSessionCaptureState = tick()
 
     @Synchronized
     fun start(optionalScreenshots: List<LabOptionalAttachment> = emptyList()): LabSessionCaptureState.RECORDING {
-        check(startedAtMs == null && completed == null) { "A capture can be started only once per engine instance." }
+        check(startedAtMs == null && completed == null && !cancelled) { "A capture can be started only once per engine instance." }
         val start = clock()
         val attachments = optionalScreenshots.map(::validatedAttachment)
         require(attachments.map { it.name }.distinct().size == attachments.size) { "Screenshot names must be unique." }
@@ -100,42 +106,78 @@ class LabSessionCaptureEngine(
         return recordingState(start, start)
     }
 
-    @Synchronized
     fun attachScreenshot(name: String, pngBytes: ByteArray): LabSessionCaptureState {
-        val started = checkNotNull(startedAtMs) { "Screenshots can only be attached during recording." }
-        completed?.let { return it }
-        if (clock() - started >= MAX_DURATION_MS) return complete("TIMEOUT_3M", autoStopped = true)
-        require(screenshots.none { it.name == name }) { "Screenshot names must be unique." }
-        screenshots += validatedAttachment(LabOptionalAttachment(name, pngBytes))
-        return currentRecordingState()
+        val result = synchronized(this) {
+            val started = checkNotNull(startedAtMs) { "Screenshots can only be attached during recording." }
+            completed ?: if (clock() - started >= MAX_DURATION_MS) {
+                complete("TIMEOUT_3M", autoStopped = true)
+            } else {
+                require(screenshots.none { it.name == name }) { "Screenshot names must be unique." }
+                screenshots += validatedAttachment(LabOptionalAttachment(name, pngBytes))
+                currentRecordingState()
+            }
+        }
+        dispatchAutoStopped()
+        return result
     }
 
     /** Refreshes elapsed state and enforces the deadline even when the scheduler callback is delayed. */
-    @Synchronized
     fun tick(): LabSessionCaptureState {
-        val start = startedAtMs ?: return completed ?: LabSessionCaptureState.IDLE
-        if (clock() - start >= MAX_DURATION_MS) return complete("TIMEOUT_3M", autoStopped = true)
-        return recordingState(start, clock())
+        val result = synchronized(this) {
+            if (cancelled) LabSessionCaptureState.IDLE
+            else {
+                val start = startedAtMs
+                if (start == null) completed ?: LabSessionCaptureState.IDLE
+                else if (clock() - start >= MAX_DURATION_MS) complete("TIMEOUT_3M", autoStopped = true)
+                else recordingState(start, clock())
+            }
+        }
+        dispatchAutoStopped()
+        return result
     }
 
-    @Synchronized
     fun stop(stopReason: String): LabSessionCaptureState.COMPLETED {
         require(stopReason.isNotBlank()) { "stopReason must not be blank" }
-        completed?.let { return it }
-        val started = checkNotNull(startedAtMs) { "No capture is currently recording." }
-        return if (clock() - started >= MAX_DURATION_MS) complete("TIMEOUT_3M", autoStopped = true)
-        else complete(stopReason, autoStopped = false)
+        val result = synchronized(this) {
+            completed ?: run {
+                val started = checkNotNull(startedAtMs) { "No capture is currently recording." }
+                if (clock() - started >= MAX_DURATION_MS) complete("TIMEOUT_3M", autoStopped = true)
+                else complete(stopReason, autoStopped = false)
+            }
+        }
+        dispatchAutoStopped()
+        return result
+    }
+
+    /** Releases the deadline and discards an unfinished capture without producing an archive. */
+    @Synchronized
+    fun cancel() {
+        if (completed != null || cancelled) return
+        timerCancellation?.cancel()
+        timerCancellation = null
+        startedAtMs = null
+        beforeState = null
+        screenshots.clear()
+        cancelled = true
     }
 
     private fun stopAtDeadline() {
         synchronized(this) {
-            val start = startedAtMs ?: return
+            val start = startedAtMs ?: return@synchronized
             if (completed == null) {
                 val now = clock()
                 if (now - start >= MAX_SESSION_CAPTURE_DURATION_MS) complete("TIMEOUT_3M", autoStopped = true)
                 else timerCancellation = timer.schedule(MAX_SESSION_CAPTURE_DURATION_MS - (now - start)) { stopAtDeadline() }
             }
         }
+        dispatchAutoStopped()
+    }
+
+    private fun dispatchAutoStopped() {
+        val result = synchronized(this) {
+            pendingAutoStopped.also { pendingAutoStopped = null }
+        } ?: return
+        onAutoStopped?.let { callback -> completionExecutor(Runnable { callback(result) }) }
     }
 
     private fun complete(stopReason: String, autoStopped: Boolean): LabSessionCaptureState.COMPLETED {
@@ -153,8 +195,24 @@ class LabSessionCaptureEngine(
             textEntry("snapshots/after_state.json", after, "snapshot"),
             textEntry("diagnostics/failure_diagnostics.json", diagnostics.jsonText, "diagnostics"),
         )
+        var coreTruncated = false
+        while (entries.sumOf { it.content.size.toLong() } > MAX_CONTENT_BYTES) {
+            val largest = entries.indices.maxByOrNull { entries[it].content.size } ?: break
+            val current = entries[largest]
+            val excess = entries.sumOf { it.content.size.toLong() } - MAX_CONTENT_BYTES
+            val targetBytes = (current.content.size.toLong() - excess - 256L).coerceAtLeast(1024L)
+                .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            val content = LabJsonTruncation.truncate(current.content.toString(Charsets.UTF_8), targetBytes)
+                ?: "{\"truncated\":true}".takeIf { targetBytes >= 18 }
+                ?: throw IllegalStateException("Unable to retain valid bounded core capture evidence.")
+            val truncated = content.toByteArray(Charsets.UTF_8)
+            if (truncated.contentEquals(current.content)) {
+                throw IllegalStateException("Core capture evidence could not be reduced within its byte budget.")
+            }
+            entries[largest] = current.copy(content = truncated)
+            coreTruncated = true
+        }
         val coreBytes = entries.sumOf { it.content.size.toLong() }
-        check(coreBytes <= MAX_CONTENT_BYTES) { "Required capture evidence exceeds the 5 MiB archive budget." }
         val availableLogBytes = (MAX_CONTENT_BYTES - coreBytes).coerceAtLeast(0)
         val logContent = retainImportantLogLines(filtered.text, availableLogBytes)
         val truncated = logContent.toByteArray(Charsets.UTF_8).size < filtered.text.toByteArray(Charsets.UTF_8).size
@@ -177,6 +235,9 @@ class LabSessionCaptureEngine(
             )
         }
         val gaps = buildList {
+            if (coreTruncated) add(LabKnownGap(
+                "capture_core_evidence", "truncated_size_cap", "Large snapshot or failure records were reduced to preserve the bounded capture budget."
+            ))
             if (truncated) add(LabKnownGap(
                 "session_logcat", "truncated_size_cap", "Log lines were truncated to preserve the 5 MiB archive limit and required evidence."
             ))
@@ -197,7 +258,10 @@ class LabSessionCaptureEngine(
             sizeLimitBytes = MAX_ARCHIVE_BYTES,
         )
         val preview = packager.preview(draft)
-        return LabSessionCaptureState.COMPLETED(draft, preview).also { completed = it }
+        val result = LabSessionCaptureState.COMPLETED(draft, preview)
+        completed = result
+        if (autoStopped) pendingAutoStopped = result
+        return result
     }
 
     private fun currentRecordingState(): LabSessionCaptureState.RECORDING {
@@ -252,6 +316,6 @@ class LabSessionCaptureEngine(
         private const val MANIFEST_BUDGET_BYTES = 256L * 1024
         private const val MAX_CONTENT_BYTES = MAX_ARCHIVE_BYTES - MANIFEST_BUDGET_BYTES
         private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
-        private val LOG_PRIORITY = Regex("^\\d{10}(?:\\.\\d{1,3})?\\s+\\d+\\s+\\d+\\s+([VDIWEAF])\\s+")
+        private val LOG_PRIORITY = Regex("^([VDIWEAF])/")
     }
 }

@@ -2,6 +2,7 @@ package top.zainzh.rearscreen.lab
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -30,35 +31,72 @@ class LabBundlePackager {
         )
     }
 
-    fun writeZip(draft: LabBundleDraft, selectedPaths: Set<String>, output: File): File {
+    @JvmOverloads
+    fun writeZip(
+        draft: LabBundleDraft,
+        selectedPaths: Set<String>,
+        output: File,
+        releaseIsolationOverride: LabReleaseIsolationState? = null,
+    ): File {
         require(selectedPaths.all { path -> draft.entries.any { it.path == path } }) { "selectedPaths contains an unknown entry" }
-        val selected = draft.entries.filter { it.path in selectedPaths }.sortedBy { it.optional }.map(::prepare)
-        val included = ArrayList<PreparedEntry>()
+        val included = draft.entries.filter { it.path in selectedPaths }.sortedBy { it.optional }.map(::prepare).toMutableList()
         val dropped = ArrayList<String>()
-        var contentBytes = 0L
-        for (entry in selected) {
-            val nextBytes = contentBytes + entry.bytes.size
-            if (draft.sizeLimitBytes > 0 && nextBytes > draft.sizeLimitBytes) {
-                dropped += entry.source.path
-            } else {
-                included += entry
-                contentBytes = nextBytes
-            }
-        }
-        val counts = sumCounts(included)
-        val manifest = buildManifest(draft, included, counts, contentBytes, dropped)
+        val knownGaps = draft.knownGaps.toMutableList()
+        var contentTruncated = false
         output.parentFile?.mkdirs()
-        ZipOutputStream(FileOutputStream(output)).use { zip ->
-            zip.putNextEntry(ZipEntry("manifest.json"))
-            zip.write((manifest.toString(2) + "\n").toByteArray(Charsets.UTF_8))
-            zip.closeEntry()
-            included.forEach { entry ->
-                zip.putNextEntry(ZipEntry(entry.source.path))
-                zip.write(entry.bytes)
-                zip.closeEntry()
+
+        while (true) {
+            val contentBytes = included.sumOf { it.bytes.size.toLong() }
+            val counts = sumCounts(included)
+            val manifest = buildManifest(
+                draft, included, counts, contentBytes, dropped,
+                releaseIsolationOverride ?: draft.releaseIsolation, knownGaps, contentTruncated
+            )
+            writeArchive(output, manifest, included)
+            if (draft.sizeLimitBytes <= 0 || output.length() <= draft.sizeLimitBytes) return output
+
+            val optional = included.lastOrNull { it.source.optional }
+            if (optional != null) {
+                included.remove(optional)
+                dropped += optional.source.path
+                addSizeLimitGap(knownGaps)
+                continue
             }
+
+            val oldestLog = included.firstOrNull { it.source.category == "log" }
+            if (oldestLog != null) {
+                val trimmed = trimOldestLogLines(oldestLog)
+                if (trimmed == null) {
+                    included.remove(oldestLog)
+                    dropped += oldestLog.source.path
+                } else {
+                    included[included.indexOf(oldestLog)] = trimmed
+                    contentTruncated = true
+                }
+                addSizeLimitGap(knownGaps)
+                continue
+            }
+
+            val coreEntry = included
+                .filter { it.source.category == "snapshot" || it.source.category == "diagnostics" }
+                .maxByOrNull { it.bytes.size }
+            if (coreEntry != null) {
+                val overflow = output.length() - draft.sizeLimitBytes
+                val reduction = maxOf(overflow + 256L, coreEntry.bytes.size / 8L)
+                val availableBytes = (coreEntry.bytes.size.toLong() - reduction).coerceAtLeast(1L)
+                    .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                val reduced = truncateCoreEntry(coreEntry, availableBytes)
+                if (reduced != null && !reduced.bytes.contentEquals(coreEntry.bytes)) {
+                    included[included.indexOf(coreEntry)] = reduced
+                    contentTruncated = true
+                    addSizeLimitGap(knownGaps)
+                    continue
+                }
+            }
+
+            output.delete()
+            throw IllegalArgumentException("Unable to fit manifest and required bundle evidence within ${draft.sizeLimitBytes} bytes")
         }
-        return output
     }
 
     private fun prepare(entry: LabBundleEntry): PreparedEntry {
@@ -71,9 +109,16 @@ class LabBundlePackager {
             else -> null
         }
         require(expectedCategory == entry.category) { "category does not match path: ${entry.path}" }
+        val isText = entry.category == "snapshot" || entry.category == "log" || entry.category == "diagnostics"
         val decoded = decodeUtf8(entry.content)
+        require(!isText || decoded != null) { "Text entry is not valid UTF-8: ${entry.path}" }
+        require(!entry.path.endsWith(".json", ignoreCase = true) || decoded != null) {
+            "JSON entry is not valid UTF-8: ${entry.path}"
+        }
         if (decoded == null) return PreparedEntry(entry, entry.content, emptyMap(), false)
-        val redacted = LabRedactor.redact(decoded)
+        val isJsonPath = entry.path.endsWith(".json", ignoreCase = true)
+        val redacted = if (isJsonPath) LabRedactor.redactJsonDocument(decoded) else LabRedactor.redact(decoded)
+        if (isJsonPath) requireValidJson(redacted.text, entry.path)
         val counts = entry.redactionCounts.toMutableMap()
         redacted.countsByRule.forEach { (name, count) -> counts[name] = (counts[name] ?: 0) + count }
         return PreparedEntry(entry, redacted.text.toByteArray(Charsets.UTF_8), counts, true)
@@ -84,7 +129,10 @@ class LabBundlePackager {
         files: List<PreparedEntry>,
         counts: Map<String, Int>,
         actualBytes: Long,
-        dropped: List<String>
+        dropped: List<String>,
+        releaseIsolation: LabReleaseIsolationState,
+        knownGaps: List<LabKnownGap>,
+        contentTruncated: Boolean,
     ): JSONObject {
         val fileArray = JSONArray()
         files.forEach { file ->
@@ -106,16 +154,92 @@ class LabBundlePackager {
             .put("timeWindow", draft.timeWindow.toJson())
             .put("app", draft.app.toJson())
             .put("device", draft.device.toJson())
-            .put("releaseIsolation", draft.releaseIsolation.toJson())
+            .put("releaseIsolation", releaseIsolation.toJson())
             .put("activeOverrides", JSONArray().apply { draft.activeOverrides.forEach { put(it.toJson()) } })
             .put("files", fileArray)
             .put("redaction", JSONObject().put("policyVersion", 1).put("appliedRules", rules).put("redactedCounts", redactionCounts))
-            .put("truncation", JSONObject().put("truncated", dropped.isNotEmpty())
+            .put("truncation", JSONObject().put("truncated", dropped.isNotEmpty() || contentTruncated)
                 .put("limitBytes", draft.sizeLimitBytes.coerceAtLeast(0)).put("actualBytes", actualBytes)
                 .put("droppedItems", JSONArray(dropped)))
-            .put("knownGaps", JSONArray().apply { draft.knownGaps.forEach { put(it.toJson()) } })
+            .put("knownGaps", JSONArray().apply { knownGaps.forEach { put(it.toJson()) } })
             .put("correlatedOperationIds", JSONArray(draft.correlatedOperationIds))
     }
+
+    private fun writeArchive(output: File, manifest: JSONObject, included: List<PreparedEntry>) {
+        ZipOutputStream(FileOutputStream(output)).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.write((manifest.toString(2) + "\n").toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+            included.forEach { entry ->
+                zip.putNextEntry(ZipEntry(entry.source.path))
+                zip.write(entry.bytes)
+                zip.closeEntry()
+            }
+        }
+    }
+
+    private fun trimOldestLogLines(entry: PreparedEntry): PreparedEntry? {
+        val text = decodeUtf8(entry.bytes) ?: return null
+        val lines = text.lineSequence().filter(String::isNotEmpty).toList()
+        if (lines.size <= 1) return null
+        val remaining = lines.drop((lines.size / 2).coerceAtLeast(1))
+        val bytes = (remaining.joinToString("\n") + if (remaining.isEmpty()) "" else "\n").toByteArray(Charsets.UTF_8)
+        return entry.copy(bytes = bytes)
+    }
+
+    private fun truncateCoreEntry(entry: PreparedEntry, targetBytes: Int): PreparedEntry? {
+        val text = decodeUtf8(entry.bytes) ?: return null
+        val bytes = if (entry.source.path.endsWith(".json", ignoreCase = true)) {
+            LabJsonTruncation.truncate(text, targetBytes)?.toByteArray(Charsets.UTF_8) ?: return null
+        } else {
+            truncateUtf8Text(text, targetBytes).toByteArray(Charsets.UTF_8)
+        }
+        return entry.copy(bytes = bytes)
+    }
+
+    private fun truncateUtf8Text(text: String, maxBytes: Int): String {
+        val marker = "\n[truncated]\n"
+        val markerBytes = marker.toByteArray(Charsets.UTF_8).size
+        val payloadLimit = (maxBytes - markerBytes).coerceAtLeast(0)
+        val result = StringBuilder()
+        var index = 0
+        var usedBytes = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            val charCount = Character.charCount(codePoint)
+            val encodedBytes = when {
+                codePoint <= 0x7f -> 1
+                codePoint <= 0x7ff -> 2
+                codePoint <= 0xffff -> 3
+                else -> 4
+            }
+            if (usedBytes + encodedBytes > payloadLimit) break
+            result.appendCodePoint(codePoint)
+            usedBytes += encodedBytes
+            index += charCount
+        }
+        if (markerBytes <= maxBytes) result.append(marker)
+        return result.toString()
+    }
+
+    private fun addSizeLimitGap(knownGaps: MutableList<LabKnownGap>) {
+        if (knownGaps.none { it.probe == "bundle" && it.reason == "truncated_size_cap" }) {
+            knownGaps += LabKnownGap("bundle", "truncated_size_cap", "Evidence was reduced to keep the final ZIP within its byte limit.")
+        }
+    }
+
+    private fun requireValidJson(text: String, path: String) {
+        require(parseJson(text) != null) { "JSON entry is invalid after redaction: $path" }
+    }
+
+    private fun parseJson(text: String): Any? = runCatching {
+        require(LabJsonTruncation.isValidJson(text)) { "Invalid JSON document" }
+        JSONTokener(text).let { tokener ->
+            val value = tokener.nextValue()
+            require(tokener.nextClean() == '\u0000') { "Trailing data after JSON value" }
+            value
+        }
+    }.getOrNull()
 
     private fun isSafePath(path: String): Boolean = path.isNotBlank() && !path.startsWith('/') && '\\' !in path &&
         path.split('/').let { parts -> parts.size >= 2 && parts.none { it.isEmpty() || it == "." || it == ".." } }

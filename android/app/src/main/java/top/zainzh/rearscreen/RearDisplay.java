@@ -32,6 +32,7 @@ public final class RearDisplay {
         }, new android.os.Handler(android.os.Looper.getMainLooper()));
     }
     static void initializeShell() { shell = true; lastRead = 0; }
+    static void invalidateSelectionCache() { lastRead = 0; }
     static void attach(ITaskService service) {
         remote = service;
         try {
@@ -74,24 +75,25 @@ public final class RearDisplay {
                 return selected;
             }
             List<RearDisplayPolicy.Candidate> all = candidates();
-            if (selected < 0) {
-                RearDisplayPolicy.Candidate c = RearDisplayPolicy.select(all);
-                if (c != null) { selected = c.id; reason = "secondary_internal_panel"; }
-                else reason = "missing_or_ambiguous_internal_panel";
-            }
-            if (BuildConfig.LAB_DIAGNOSTICS && app != null) {
-                Integer forcedId = LabCompatibilityOverridesRuntime.current(app).getForcedRearDisplayId();
-                if (forcedId != null) for (RearDisplayPolicy.Candidate candidate : all) {
-                    if (candidate.id == forcedId && candidate.width > 1 && candidate.height > 1 && candidate.physical()) {
-                        selected = forcedId;
-                        reason = "forced_lab_override";
-                        break;
-                    }
+            RearDisplayPolicy.Candidate automatic = RearDisplayPolicy.select(all);
+            selected = automatic == null ? -1 : automatic.id;
+            reason = automatic == null ? "missing_or_ambiguous_internal_panel" : "secondary_internal_panel";
+            Integer forcedId = forcedRearDisplayId();
+            if (forcedId != null) for (RearDisplayPolicy.Candidate candidate : all) {
+                if (candidate.id == forcedId && candidate.width > 1 && candidate.height > 1 && candidate.physical()) {
+                    selected = forcedId;
+                    reason = "forced_lab_override";
+                    break;
                 }
             }
         } catch (Exception e) { reason = e.getClass().getSimpleName() + ": " + e.getMessage(); }
         lastRead = now;
         return selected;
+    }
+    private static Integer forcedRearDisplayId() {
+        if (!BuildConfig.LAB_DIAGNOSTICS) return null;
+        if (shell) return top.zainzh.rearscreen.lab.LabShellOverrides.current().getForcedRearDisplayId();
+        return app == null ? null : LabCompatibilityOverridesRuntime.current(app).getForcedRearDisplayId();
     }
     private static boolean hasPhysicalCandidate(JSONArray candidates, int id) {
         if (candidates == null) return false;
@@ -145,10 +147,15 @@ public final class RearDisplay {
         JSONObject result = new JSONObject(); JSONArray displays = new JSONArray();
         try {
             List<RearDisplayPolicy.Candidate> all = candidates();
-            RearDisplayPolicy.Candidate panel = shell ? RearDisplayPolicy.select(all) : null;
-            int id = shell ? panel == null ? -1 : panel.id : id();
+            if (shell) lastRead = 0;
+            int id = id();
+            RearDisplayPolicy.Candidate panel = null;
             if (shell) {
-                selected = id; reason = panel == null ? "missing_or_ambiguous_internal_panel" : "secondary_internal_panel";
+                for (RearDisplayPolicy.Candidate candidate : all) if (candidate.id == id) {
+                    panel = candidate;
+                    break;
+                }
+                selected = id;
                 lastRead = android.os.SystemClock.elapsedRealtime();
             }
             result.put("selectedId", id).put("selectedUnique", panel == null ? "" : panel.unique).put("reason", reason);
