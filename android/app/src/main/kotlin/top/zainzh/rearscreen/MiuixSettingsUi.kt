@@ -480,6 +480,13 @@ class MiuixSettingsUi(
             contentPadding = PaddingValues(20.dp, 22.dp, 20.dp, tailPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item("title") { PageTitle(s("screen_title"), s("screen_subtitle")) }
+            if (BuildConfig.LAB_DIAGNOSTICS) item("lab_disclaimer") {
+                top.zainzh.rearscreen.lab.LabDisclaimerBanner(
+                    dark = dark,
+                    title = s("lab_disclaimer_title"),
+                    body = s("lab_disclaimer_body"),
+                )
+            }
             if (uriConflict) item("uri_conflict") {
                 AppCard { AppRow(s("uri_conflict_title"), s("uri_conflict_help").replace("{0}", BuildConfig.URI_SCHEME + "://"), action = actions::automation) }
             }
@@ -967,16 +974,26 @@ class MiuixSettingsUi(
             item("support") {
                 AppSection(s("settings_support"))
                 AppCard {
-                    AppRow(s("check_updates"), settings.updates, enabled = !settings.checking, action = actions::updates,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    AppDivider()
-                    AppRow(stringResource(R.string.ui_update_channel), null,
-                        modifier = Modifier.testTag("update_channel"), enabled = settings.channelSwitchEnabled,
-                        action = actions::updateChannel, value = settings.updateChannel)
-                    AppDivider()
-                    AppToggle(s("update_proxy"), s("update_proxy_help"), settings.proxy, !settings.checking,
-                        onChange = actions::proxy)
-                    AppDivider()
+                    if (BuildConfig.LAB_DIAGNOSTICS) {
+                        AppRow(
+                            title = s("check_updates"),
+                            summary = s("lab_updates_disabled_summary"),
+                            modifier = Modifier.testTag("lab_updates_disabled_row"),
+                            enabled = false,
+                        )
+                        AppDivider()
+                    } else {
+                        AppRow(s("check_updates"), settings.updates, enabled = !settings.checking, action = actions::updates,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        AppDivider()
+                        AppRow(stringResource(R.string.ui_update_channel), null,
+                            modifier = Modifier.testTag("update_channel"), enabled = settings.channelSwitchEnabled,
+                            action = actions::updateChannel, value = settings.updateChannel)
+                        AppDivider()
+                        AppToggle(s("update_proxy"), s("update_proxy_help"), settings.proxy, !settings.checking,
+                            onChange = actions::proxy)
+                        AppDivider()
+                    }
                     AppRow(s("about"), s("nav_about_help"), Modifier.testTag("about_entry"), action = { actions.navigate(40) })
                 }
             }
@@ -994,7 +1011,10 @@ class MiuixSettingsUi(
                         androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_app_logo),
                             contentDescription = null, modifier = Modifier.size(64.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(stringResource(R.string.app_name), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = AppPalette.text())
+                            Text(
+                                if (BuildConfig.LAB_DIAGNOSTICS) s("app_name_compatibility") else stringResource(R.string.app_name),
+                                fontSize = 24.sp, fontWeight = FontWeight.Bold, color = AppPalette.text(),
+                            )
                             Text(s("version_label").replace("{0}", BuildConfig.VERSION_NAME), fontSize = 14.sp, color = AppPalette.secondary())
                         }
                     }
