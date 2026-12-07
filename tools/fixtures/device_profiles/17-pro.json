@@ -1,0 +1,60 @@
+{
+  "fixtureSchemaVersion": 1,
+  "sourceTier": "L3_ADB_TOOL",
+  "deviceProfile": {
+    "manufacturer": "Xiaomi",
+    "brand": "Xiaomi",
+    "model": "17 Pro",
+    "device": "pudding-pro",
+    "sdkInt": 35,
+    "release": "15",
+    "miuiVersion": "OS2"
+  },
+  "displays": [
+    {
+      "displayId": 0,
+      "width": 1200,
+      "height": 2608,
+      "densityDpi": 480,
+      "type": "INTERNAL",
+      "flags": [],
+      "isInternal": true,
+      "name": "Main"
+    },
+    {
+      "displayId": 1,
+      "width": 976,
+      "height": 596,
+      "densityDpi": 450,
+      "type": "INTERNAL",
+      "flags": [],
+      "isInternal": true,
+      "name": "Rear display"
+    }
+  ],
+  "geometry": {
+    "widthPx": 976,
+    "heightPx": 596,
+    "safeTopPx": 0,
+    "safeBottomPx": 0,
+    "cutoutBounds": []
+  },
+  "inputDevices": [
+    {
+      "eventPath": "event#0",
+      "name": "Xiaomi_Touch_Input_1",
+      "absXMax": 119999,
+      "absYMax": 71999,
+      "isTouchscreen": true,
+      "associatedDisplayId": 1
+    }
+  ],
+  "launchers": [
+    "com.example.launcher/.MainActivity"
+  ],
+  "sanitizedExcerpts": {
+    "displayCount": 2,
+    "inputDeviceCount": 1,
+    "rearDisplayId": 1
+  }
+}

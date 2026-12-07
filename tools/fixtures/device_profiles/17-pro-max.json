@@ -1,0 +1,50 @@
+{
+  "fixtureSchemaVersion": 1,
+  "sourceTier": "L2_LAB_APK",
+  "deviceProfile": {
+    "manufacturer": "Xiaomi",
+    "brand": "Xiaomi",
+    "model": "17 Pro Max",
+    "device": "pudding",
+    "sdkInt": 35,
+    "release": "15",
+    "miuiVersion": "OS2"
+  },
+  "displays": [
+    {
+      "displayId": 1,
+      "width": 976,
+      "height": 596,
+      "densityDpi": 450,
+      "type": 1,
+      "flags": 0,
+      "isInternal": true,
+      "name": "Rear display"
+    }
+  ],
+  "geometry": {
+    "widthPx": 976,
+    "heightPx": 596,
+    "safeTopPx": 28,
+    "safeBottomPx": 0,
+    "cutoutBounds": []
+  },
+  "inputDevices": [
+    {
+      "eventPath": "event#0",
+      "name": "Xiaomi_Touch_Input_1",
+      "absXMax": 119999,
+      "absYMax": 71999,
+      "isTouchscreen": true,
+      "associatedDisplayId": 1
+    }
+  ],
+  "launchers": [
+    "com.example.launcher/.MainActivity"
+  ],
+  "sanitizedExcerpts": {
+    "displayCount": 1,
+    "inputDeviceCount": 1,
+    "rearDisplayId": 1
+  }
+}

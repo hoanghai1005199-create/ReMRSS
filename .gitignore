@@ -67,3 +67,7 @@ progress.md
 /pic_res/logo.png
 /pic_res/logo_sc.png
 /.vscode/settings.json
+
+/.local/lab-bundles/
+/lab-bundles-raw/
+*.remrss-lab.zip
