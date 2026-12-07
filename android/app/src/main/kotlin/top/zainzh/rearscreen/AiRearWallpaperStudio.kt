@@ -369,7 +369,7 @@ internal data class AiRearStudioModel(
         }
         // The preview represents the hardware, not additional art written into the wallpaper.
         val camera = remember { RearCameraGapGeometry.candidate(android.os.Build.DEVICE) }
-        if (viewport.width == camera.width && viewport.height == camera.height &&
+        if (camera != null && viewport.width == camera.width && viewport.height == camera.height &&
             viewport.left >= camera.x + camera.radius + camera.margin) {
             listOf(camera.upperY, camera.lowerY).forEach { y ->
                 Box(Modifier.absoluteOffset(unit * (camera.x - camera.radius), unit * (y - camera.radius))

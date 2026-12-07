@@ -95,7 +95,8 @@ open class AiRearWallpaperEditorActivity : ComponentActivity() {
     private lateinit var motion: AppRouteMotion
     private var route by mutableIntStateOf(WALLPAPER_STUDIO_ROUTE)
 
-    protected open fun hasEditorDevice() = AiRearWallpaperSupport.launcherSupported()
+    protected open fun hasEditorDevice() = AiRearWallpaperSupport.launcherSupported() ||
+        (BuildConfig.DEBUG && DebugDiagnosticsBinderFixture.wallpaperEditorReceiptActive())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -185,7 +186,7 @@ internal class AiRearWallpaperEditor(
     private val openModManagement: (String?) -> Unit,
 ) : ContextWrapper(activity) {
     private data class Slot(val id: String, val title: String, val modified: Long, val available: Boolean)
-    private data class ReplaceConfirmation(val placement: Placement, val legacyTicket: String?)
+    private data class ReplaceConfirmation(val placement: Placement, val legacyTicket: String?, val operationId: String)
     private var service by mutableStateOf<ITaskService?>(null)
     private var builtInDraft by mutableStateOf(AiRearShortcutDraft())
     private var modDraft by mutableStateOf(AiRearShortcutDraft())
@@ -232,7 +233,8 @@ internal class AiRearWallpaperEditor(
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             if (!AiRearWallpaperSupport.launcherReady(activity)) return
-            service = ITaskService.Stub.asInterface(binder)
+            val remote = ITaskService.Stub.asInterface(binder)
+            service = if (BuildConfig.DEBUG) DebugDiagnosticsBinderFixture.wallpaperEditorService(remote) else remote
             loadSlots()
         }
 
@@ -248,7 +250,13 @@ internal class AiRearWallpaperEditor(
     private val lifecycle = object : DefaultLifecycleObserver {
         override fun onResume(owner: LifecycleOwner) {
             allowUnlocked = AiRearWallpaperSupport.unlockedLaunchEnabled(activity)
-            if (service == null) TaskServiceManager.acquire(activity, connection)
+            if (service == null) {
+                val fixture = if (BuildConfig.DEBUG) DebugDiagnosticsBinderFixture.wallpaperEditorService(null) else null
+                if (fixture != null) {
+                    service = fixture
+                    loadSlots()
+                } else TaskServiceManager.acquire(activity, connection)
+            }
             refreshThemes()
         }
     }
@@ -575,7 +583,7 @@ internal class AiRearWallpaperEditor(
         }
     }
 
-    private fun checkLegacyOwner(ticket: String?) {
+    private fun checkLegacyOwner(ticket: String?, onRejected: () -> Unit) {
         val owner = ticket?.substringBefore('\n') ?: return
         if (owner == packageName) return // An earlier install of this same variant may have lost its journal.
         try {
@@ -583,13 +591,18 @@ internal class AiRearWallpaperEditor(
         } catch (_: PackageManager.NameNotFoundException) {
             return
         }
+        onRejected()
         error("WALLPAPER_LEGACY_OWNER_INSTALLED")
     }
 
     private fun requestReplacement() {
-        if (!AiRearWallpaperSupport.launcherReady(this) || checkingWork || applying || backgroundBusy || preparing) return
         val remote = service ?: return
+        val fixtureOwnsEditor = BuildConfig.DEBUG &&
+            DebugDiagnosticsBinderFixture.isWallpaperEditorService(remote)
+        if ((!AiRearWallpaperSupport.launcherReady(this) && !fixtureOwnsEditor) ||
+            checkingWork || applying || backgroundBusy || preparing) return
         val placement = selected?.let { Placement(it, modId) } ?: return
+        val operationId = java.util.UUID.randomUUID().toString()
         checkingWork = true
         message = ""
         scope.launch {
@@ -597,10 +610,28 @@ internal class AiRearWallpaperEditor(
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
                         synchronized(AiRearWallpaperInstallations.writeLock) {
-                            check(installations.canInstall(placement)) { "WALLPAPER_USED_BY_OTHER_THEME" }
-                            val ticket = AiRearWallpaperConnection(remote).inspectReplacement(placement.id)
-                            checkLegacyOwner(ticket)
-                            ReplaceConfirmation(placement, ticket)
+                            if (!installations.canInstall(placement)) {
+                                FailureDiagnostics.record(applicationContext,
+                                    FailureDiagnostics.wallpaperPrewriteRejectedRecord(operationId,
+                                        FailureDiagnostics.Reason.WALLPAPER_OTHER_THEME_ACTIVE))
+                                error("WALLPAPER_USED_BY_OTHER_THEME")
+                            }
+                            val connection = AiRearWallpaperConnection(remote)
+                            val ticket = try {
+                                connection.inspectReplacement(placement.id)
+                            } catch (failure: Exception) {
+                                connection.prewriteRejectionReason?.let { reason ->
+                                    FailureDiagnostics.record(applicationContext,
+                                        FailureDiagnostics.wallpaperPrewriteRejectedRecord(operationId, reason))
+                                }
+                                throw failure
+                            }
+                            checkLegacyOwner(ticket) {
+                                FailureDiagnostics.record(applicationContext,
+                                    FailureDiagnostics.wallpaperPrewriteRejectedRecord(operationId,
+                                        FailureDiagnostics.Reason.WALLPAPER_LEGACY_OWNER_ACTIVE))
+                            }
+                            ReplaceConfirmation(placement, ticket, operationId)
                         }
                     }
                 }
@@ -638,7 +669,7 @@ internal class AiRearWallpaperEditor(
         val template = templateBackground
         val title = slots?.firstOrNull { it.id == placement.id }?.let(::workTitle).orEmpty()
         val configuration = grid
-        val operationId = java.util.UUID.randomUUID().toString()
+        val operationId = confirmation?.operationId ?: java.util.UUID.randomUUID().toString()
         fun targetsValid(canCast: (String) -> Boolean): Boolean =
             if (owner == null) configuration.isReady(canCast) else artwork?.validGrid(configuration, canCast) == true
         if (!restore && !targetsValid { options[it]?.canCast == true }) return
@@ -649,6 +680,7 @@ internal class AiRearWallpaperEditor(
                 synchronized(AiRearWallpaperInstallations.writeLock) {
                     val connection = AiRearWallpaperConnection(remote)
                     var readBackConfirmed = false
+                    var prewriteRejectionReason: FailureDiagnostics.Reason? = null
                     val result = runCatching {
                         connection.withMutation(activity) {
                             val journal = installations.journal(placement, connection)
@@ -661,8 +693,13 @@ internal class AiRearWallpaperEditor(
                                     prefs.edit().remove(placement.bindingKey).remove(placement.titleKey).apply()
                                 restored
                             } else {
-                                check(installations.canInstall(placement)) { "WALLPAPER_USED_BY_OTHER_THEME" }
-                                checkLegacyOwner(legacyTicket)
+                                if (!installations.canInstall(placement)) {
+                                    prewriteRejectionReason = FailureDiagnostics.Reason.WALLPAPER_OTHER_THEME_ACTIVE
+                                    error("WALLPAPER_USED_BY_OTHER_THEME")
+                                }
+                                checkLegacyOwner(legacyTicket) {
+                                    prewriteRejectionReason = FailureDiagnostics.Reason.WALLPAPER_LEGACY_OWNER_ACTIVE
+                                }
                                 if (owner != null) check(ModPackageStore.usableWallpaperTheme(activity, owner) != null)
                                 val binding = java.util.UUID.randomUUID().toString().replace("-", "")
                                 check(targetsValid {
@@ -713,7 +750,8 @@ internal class AiRearWallpaperEditor(
                     FailureDiagnostics.recordWallpaperTransaction(applicationContext, operationId,
                         FailureDiagnostics.Entry.WALLPAPER_STUDIO, restore, connection,
                         succeeded = result.getOrNull() == true, readBackConfirmed = readBackConfirmed,
-                        unsupportedArchive = unsupportedArchive, backupIncomplete = backupIncomplete)
+                        unsupportedArchive = unsupportedArchive, backupIncomplete = backupIncomplete,
+                        prewriteRejectionReason = prewriteRejectionReason ?: connection.prewriteRejectionReason)
                     Triple(result, runCatching {
                         installations.hasLiveBinding { ModPackageStore.usableWallpaperTheme(activity, it) != null }
                     }.getOrDefault(true), unsupportedArchive)

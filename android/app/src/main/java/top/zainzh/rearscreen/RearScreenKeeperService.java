@@ -30,7 +30,9 @@ import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -73,6 +75,7 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
     private volatile long physicalCastOwnerGeneration;
     private volatile PhysicalStopRequest physicalStopRequest;
     private String returnDiagnosticOperationId;
+    private boolean notificationTaskReturnConfirmed;
     private boolean notificationReturnHandledByController;
 
     private static final class PhysicalStopRequest {
@@ -349,6 +352,14 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (BuildConfig.DEBUG && DebugDiagnosticsBinderFixture.startKeeperFixture(intent)) {
+            monitoredTaskInfo = intent.getStringExtra("lastMovedTask");
+            taskService = DebugDiagnosticsBinderFixture.keeperService(null);
+            latestServiceStartId = startId;
+            startCommandProcessed = true;
+            startForeground(NOTIFICATION_ID, buildNotification());
+            return START_NOT_STICKY;
+        }
         boolean controlledPhysicalStart = intent != null && intent.getBooleanExtra("controlledPhysicalOwner", false);
         if (controlledPhysicalStart) {
             String exactTask = intent.getStringExtra("lastMovedTask");
@@ -380,6 +391,7 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
         String requestedSession = intent == null ? null : intent.getStringExtra(VirtualCastUriFlow.EXTRA_SESSION);
         if (intent != null && "ACTION_RETURN_TO_MAIN".equals(intent.getAction())) {
             returnDiagnosticOperationId = CastFailureDiagnostics.newOperationId();
+            notificationTaskReturnConfirmed = false;
             CastFailureDiagnostics.record(this, returnDiagnosticOperationId, FailureDiagnostics.Entry.NOTIFICATION_ACTION,
                     FailureDiagnostics.Stage.TRIGGERED, FailureDiagnostics.Outcome.UNCONFIRMED,
                     FailureDiagnostics.Reason.UNKNOWN, null, null);
@@ -443,7 +455,7 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
                     FailureDiagnostics.Reason.UNKNOWN, FailureDiagnostics.CastMode.DIRECT);
 
             LegacyDisplayOccupancy.ControlledPhysicalProjectionIdentity controlled =
-                    LegacyDisplayOccupancy.controlledPhysicalProjectionForRecovery(this, RearDisplay.requireId());
+                    LegacyDisplayOccupancy.controlledPhysicalProjectionForRecovery(this, returnNotificationRearDisplayId());
             LegacyDisplayOccupancy.PhysicalReplacementJournal replacement =
                     LegacyDisplayOccupancy.physicalReplacementJournal(this);
             if (LegacyDisplayOccupancy.hasControlledPhysicalProjectionRecord(this) && controlled == null
@@ -506,10 +518,13 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
                     boolean exactMain = false;
                     try { exactMain = moveAccepted && taskService.isTaskOnDisplay(taskId, 0); }
                     catch (Exception unavailable) { Log.i(TAG, "notification_return_main_readback_unavailable"); }
+                    notificationTaskReturnConfirmed = exactMain;
                     recordNotificationReturn(FailureDiagnostics.Stage.STOP,
                             exactMain ? FailureDiagnostics.Outcome.COMPLETED : FailureDiagnostics.Outcome.UNCONFIRMED,
                             exactMain ? FailureDiagnostics.Reason.UNKNOWN : FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE,
-                            FailureDiagnostics.CastMode.DIRECT);
+                            FailureDiagnostics.CastMode.DIRECT,
+                            exactMain ? Collections.singleton(FailureDiagnostics.Evidence.TASK_RETURN_CONFIRMED)
+                                    : Collections.emptySet());
 
                     // 先移除前台通知
                     stopForeground(Service.STOP_FOREGROUND_REMOVE);
@@ -902,9 +917,15 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
 
     private void recordNotificationReturn(FailureDiagnostics.Stage stage, FailureDiagnostics.Outcome outcome,
             FailureDiagnostics.Reason reason, FailureDiagnostics.CastMode actualMode) {
+        recordNotificationReturn(stage, outcome, reason, actualMode, Collections.emptySet());
+    }
+
+    private void recordNotificationReturn(FailureDiagnostics.Stage stage, FailureDiagnostics.Outcome outcome,
+            FailureDiagnostics.Reason reason, FailureDiagnostics.CastMode actualMode,
+            Set<FailureDiagnostics.Evidence> evidence) {
         if (returnDiagnosticOperationId == null) return;
-        CastFailureDiagnostics.record(this, returnDiagnosticOperationId, FailureDiagnostics.Entry.NOTIFICATION_ACTION,
-                stage, outcome, reason, null, actualMode);
+        CastFailureDiagnostics.record(this, returnDiagnosticOperationId,
+                FailureDiagnostics.Entry.NOTIFICATION_ACTION, stage, outcome, reason, null, actualMode, evidence);
     }
 
     /**
@@ -1004,12 +1025,11 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
         }
 
         if (returnDiagnosticOperationId != null && !explicitPhysicalReturn && !notificationReturnHandledByController) {
-            recordNotificationReturn(FailureDiagnostics.Stage.RESTORE,
-                    launcherRestoreAttempted && !launcherRestored ? FailureDiagnostics.Outcome.FAILED
-                            : FailureDiagnostics.Outcome.UNCONFIRMED,
-                    launcherRestoreAttempted && !launcherRestored ? FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE
-                            : FailureDiagnostics.Reason.UNKNOWN,
-                    FailureDiagnostics.CastMode.DIRECT);
+            CastFailureDiagnostics.DirectNotificationReturnResult result =
+                    CastFailureDiagnostics.classifyDirectNotificationReturn(
+                            notificationTaskReturnConfirmed, launcherRestoreAttempted, launcherRestored);
+            recordNotificationReturn(FailureDiagnostics.Stage.RESTORE, result.getOutcome(), result.getReason(),
+                    FailureDiagnostics.CastMode.DIRECT, result.getEvidence());
         }
 
         // 解绑TaskService
@@ -1033,11 +1053,15 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
             returnRequest.destroyed.countDown();
             if (physicalStopRequest == returnRequest) physicalStopRequest = null;
         }
+        if (BuildConfig.DEBUG && DebugDiagnosticsBinderFixture.keeperFixtureActive())
+            DebugDiagnosticsBinderFixture.finishKeeperReceipt();
         synchronized (VIRTUAL_SESSION_LOCK) { VIRTUAL_SESSION_LOCK.notifyAll(); }
         Log.w(TAG, "═══════════════════════════════════════");
     }
 
     private boolean mayRestoreLauncherOnNaturalExit() {
+        if (BuildConfig.DEBUG && DebugDiagnosticsBinderFixture.keeperFixtureActive())
+            return DebugDiagnosticsBinderFixture.keeperShouldAttemptLauncherRestore();
         if (virtualSessionId != null || hasExclusiveDisplayLease() || taskService == null) return false;
         // An indeterminate controlled return keeps its exact recovery lease; teardown is not a return.
         if (LegacyDisplayOccupancy.hasControlledPhysicalProjectionRecord(this))
@@ -1053,6 +1077,12 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
         } catch (Exception unknownOwner) {
             return false;
         }
+    }
+
+    private int returnNotificationRearDisplayId() {
+        if (BuildConfig.DEBUG && DebugDiagnosticsBinderFixture.keeperFixtureActive())
+            return DebugDiagnosticsBinderFixture.keeperRearDisplayId();
+        return RearDisplay.requireId();
     }
 
     private static int taskIdFrom(String packageTask) {
@@ -1148,7 +1178,7 @@ public class RearScreenKeeperService extends Service implements SensorEventListe
         Intent returnIntent = new Intent(this, RearScreenKeeperService.class);
         returnIntent.setAction("ACTION_RETURN_TO_MAIN");
         LegacyDisplayOccupancy.ControlledPhysicalProjectionIdentity controlled =
-                LegacyDisplayOccupancy.controlledPhysicalProjectionForRecovery(this, RearDisplay.requireId());
+                LegacyDisplayOccupancy.controlledPhysicalProjectionForRecovery(this, returnNotificationRearDisplayId());
         int requestCode = 0;
         if (controlled != null) {
             returnIntent.putExtra("controlledTask", controlled.getTaskId());

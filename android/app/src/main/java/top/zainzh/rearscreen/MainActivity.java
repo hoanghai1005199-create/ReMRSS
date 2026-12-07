@@ -62,7 +62,10 @@ public class MainActivity extends androidx.activity.ComponentActivity {
     }
     UpdateDownloadTask createUpdateTask(UpdatePackage update) { return new UpdateDownloadTask(getApplicationContext(), update); }
     boolean canInstallUpdates() { return getPackageManager().canRequestPackageInstalls(); }
-    protected boolean hasWallpaperEditor() { return AiRearWallpaperSupport.launcherSupported(); }
+    protected boolean hasWallpaperEditor() {
+        return AiRearWallpaperSupport.launcherSupported()
+                || BuildConfig.DEBUG && DebugDiagnosticsBinderFixture.wallpaperEditorReceiptActive();
+    }
     void checkForUpdates() { if (nativeUi != null) nativeUi.checkForUpdates(); }
     private final java.util.concurrent.ExecutorService commandExecutor =
             java.util.concurrent.Executors.newSingleThreadExecutor();
