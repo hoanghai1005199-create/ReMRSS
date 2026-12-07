@@ -7,8 +7,8 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,7 +24,7 @@ import top.zainzh.rearscreen.lab.LabDisclaimerBanner
 @RunWith(AndroidJUnit4::class)
 class LabDisclaimerBannerComposeTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComposeTestHostActivity>()
 
     @Test
     fun disclaimerBannerRendersInLightDarkAndLargeFontWithoutDismissControl() {
@@ -85,7 +85,7 @@ class LabShellBuildGateComposeTest {
             compose.activityRule.scenario.recreate()
             compose.waitForIdle()
             compose.onNodeWithTag("lab_disclaimer_banner").assertIsDisplayed()
-            compose.onNodeWithText(NativeStrings.get(compose.activity, "nav_settings")).performClick()
+            compose.onNodeWithContentDescription(NativeStrings.get(compose.activity, "nav_settings")).performClick()
             compose.waitForIdle()
             compose.onNodeWithTag("lab_updates_disabled_row")
                 .assertIsDisplayed()

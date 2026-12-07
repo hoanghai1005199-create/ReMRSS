@@ -10,7 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -29,7 +29,7 @@ import top.zainzh.rearscreen.lab.RotationPolicyOverride
 @RunWith(AndroidJUnit4::class)
 class LabOverridesComposeTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComposeTestHostActivity>()
 
     @Test
     fun fiveDomainOverridesUpdateStoreAndOneTapResetRestoresDefaults() {

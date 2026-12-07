@@ -295,8 +295,14 @@ internal const val SETTINGS_EXIT_MS = 150
     )
     val rowModifier = modifier.fillMaxWidth().then(pointerPressObserver).then(
         Modifier.background(AppPalette.text().copy(alpha = .055f * pressProgress), RoundedCornerShape(20.dp))
-    ).then(if (action != null) Modifier.clickable(enabled = enabled, interactionSource = interactionSource,
-        indication = null, onClick = action) else Modifier)
+    ).then(
+        when {
+            action != null -> Modifier.clickable(enabled = enabled, interactionSource = interactionSource,
+                indication = null, onClick = action)
+            !enabled -> Modifier.semantics { disabled() }
+            else -> Modifier
+        }
+    )
         .heightIn(min = if (compact) 48.dp else 64.dp)
         .padding(horizontal = if (compact) 0.dp else 18.dp, vertical = if (compact) 8.dp else 16.dp)
     val textContent: @Composable (Modifier) -> Unit = { textModifier ->
