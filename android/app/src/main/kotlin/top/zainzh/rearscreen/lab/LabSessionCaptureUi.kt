@@ -37,6 +37,7 @@ internal fun LabSessionCaptureCard(
     sessionState: LabSessionCaptureState,
     onStartCapture: () -> Unit,
     onStopCapture: () -> Unit,
+    onAttachScreenshot: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     AppCard(modifier = modifier.testTag("lab_session_capture_card")) {
@@ -100,6 +101,18 @@ internal fun LabSessionCaptureCard(
                             .fillMaxWidth()
                             .testTag("lab_session_progress"),
                     )
+                    if (onAttachScreenshot != null) {
+                        TextButton(
+                            text = "附加当前背屏截图（可选，默认不选）",
+                            onClick = onAttachScreenshot,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("lab_session_attach_screenshot_button"),
+                            minHeight = 48.dp,
+                            cornerRadius = 16.dp,
+                            colors = ButtonDefaults.textButtonColors(),
+                        )
+                    }
                     TextButton(
                         text = "停止录证并预览",
                         onClick = onStopCapture,

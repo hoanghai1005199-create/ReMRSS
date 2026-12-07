@@ -69,6 +69,8 @@ internal object AppPalette {
     @Composable fun accent() = colorResource(R.color.remrss_primary)
     @Composable fun destructive() = colorResource(R.color.remrss_destructive)
     @Composable fun onDestructive() = colorResource(R.color.remrss_on_destructive)
+    @Composable fun warningContainer() = colorResource(R.color.remrss_warning_container)
+    @Composable fun warningForeground() = colorResource(R.color.remrss_warning_foreground)
     @Composable fun navigationSurface() = colorResource(R.color.remrss_navigation_surface)
 }
 

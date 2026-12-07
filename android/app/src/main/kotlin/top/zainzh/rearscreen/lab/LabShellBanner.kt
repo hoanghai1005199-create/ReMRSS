@@ -36,9 +36,9 @@ internal fun LabDisclaimerBanner(
     badgeLabel: String = "LAB",
     modifier: Modifier = Modifier,
 ) {
-    // Amber conflict/caution semantic token permitted by MASTER.md.
-    val badgeContainer = if (dark) Color(0x33F59E0B) else Color(0x1FD97706)
-    val badgeContent = if (dark) Color(0xFFFBBF24) else Color(0xFFB45309)
+    // Shared amber conflict/caution semantic token from theme_colors.xml.
+    val badgeContainer = AppPalette.warningContainer()
+    val badgeContent = AppPalette.warningForeground()
 
     AppCard(modifier = modifier.testTag("lab_disclaimer_banner")) {
         Column(

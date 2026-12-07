@@ -70,6 +70,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.Executors
 
 internal data class LabWorkbenchUiState(
@@ -345,6 +346,26 @@ internal class LabWorkbenchHost(
         )
     }
 
+    private fun recordLabFailure(
+        stage: FailureDiagnostics.Stage,
+        reason: FailureDiagnostics.Reason,
+        feature: FailureDiagnostics.Feature = FailureDiagnostics.Feature.DISPLAY,
+    ) {
+        FailureDiagnostics.record(
+            activity,
+            FailureDiagnostics.Record(
+                operationId = UUID.randomUUID().toString(),
+                timestampMs = clock(),
+                feature = feature,
+                entry = FailureDiagnostics.Entry.PAGE,
+                stage = stage,
+                outcome = FailureDiagnostics.Outcome.FAILED,
+                reason = reason,
+                evidence = emptySet(),
+            ),
+        )
+    }
+
     private fun buildBundleFromPreview(): LabStoredBundle? {
         val draft = uiState.draft ?: return null
         val selected = uiState.selectedPaths
@@ -388,6 +409,7 @@ internal class LabWorkbenchHost(
                 }.onSuccess { draft ->
                     activity.runOnUiThread { openDraftPreview(draft) }
                 }.onFailure { error ->
+                    recordLabFailure(FailureDiagnostics.Stage.CAPTURE, FailureDiagnostics.Reason.CAPTURE_FAILED)
                     activity.runOnUiThread {
                         uiState = uiState.copy(
                             probing = false,
@@ -429,6 +451,7 @@ internal class LabWorkbenchHost(
                     showPostExportRestoreDialog = promptRestore,
                 )
             }.onFailure { error ->
+                recordLabFailure(FailureDiagnostics.Stage.HANDOFF, FailureDiagnostics.Reason.STORAGE_FAILED)
                 uiState = uiState.copy(errorNotice = error.message ?: error.javaClass.simpleName)
             }
         }
@@ -446,6 +469,7 @@ internal class LabWorkbenchHost(
                     showPostExportRestoreDialog = promptRestore,
                 )
             }.onFailure { error ->
+                recordLabFailure(FailureDiagnostics.Stage.SAVE, FailureDiagnostics.Reason.STORAGE_FAILED)
                 uiState = uiState.copy(errorNotice = error.message ?: error.javaClass.simpleName)
             }
         }
@@ -479,8 +503,15 @@ internal class LabWorkbenchHost(
         override fun reshareStoredBundle(bundle: LabStoredBundle) {
             runCatching {
                 delivery.share(bundle.file)
-                uiState = uiState.copy(statusNotice = bundle.fileName, errorNotice = null)
+                val promptRestore = isolationController.onBundleExported()
+                uiState = uiState.copy(
+                    statusNotice = bundle.fileName,
+                    errorNotice = null,
+                    isolationSnapshot = runCatching { isolationController.refresh() }.getOrNull(),
+                    showPostExportRestoreDialog = promptRestore,
+                )
             }.onFailure { error ->
+                recordLabFailure(FailureDiagnostics.Stage.HANDOFF, FailureDiagnostics.Reason.STORAGE_FAILED)
                 uiState = uiState.copy(errorNotice = error.message ?: error.javaClass.simpleName)
             }
         }
@@ -488,8 +519,16 @@ internal class LabWorkbenchHost(
         override fun saveStoredBundleToDownloads(bundle: LabStoredBundle) {
             runCatching {
                 val result = delivery.saveToDownloads(bundle.file)
-                uiState = uiState.copy(lastDownloadResult = result, statusNotice = result.readablePath, errorNotice = null)
+                val promptRestore = isolationController.onBundleExported()
+                uiState = uiState.copy(
+                    lastDownloadResult = result,
+                    statusNotice = result.readablePath,
+                    errorNotice = null,
+                    isolationSnapshot = runCatching { isolationController.refresh() }.getOrNull(),
+                    showPostExportRestoreDialog = promptRestore,
+                )
             }.onFailure { error ->
+                recordLabFailure(FailureDiagnostics.Stage.SAVE, FailureDiagnostics.Reason.STORAGE_FAILED)
                 uiState = uiState.copy(errorNotice = error.message ?: error.javaClass.simpleName)
             }
         }
@@ -517,6 +556,13 @@ internal class LabWorkbenchHost(
 
         override fun confirmEnableIsolation() {
             val snapshot = isolationController.enableIsolation(confirmed = true)
+            if (snapshot.lastError != null) {
+                recordLabFailure(
+                    FailureDiagnostics.Stage.APPLY,
+                    FailureDiagnostics.Reason.PERMISSION_DENIED,
+                    FailureDiagnostics.Feature.PRIVILEGE,
+                )
+            }
             uiState = uiState.copy(
                 showIsolationConfirmDialog = false,
                 isolationSnapshot = snapshot,
@@ -530,6 +576,13 @@ internal class LabWorkbenchHost(
 
         override fun restoreFormalRelease() {
             val snapshot = isolationController.restoreFormalRelease()
+            if (snapshot.lastError != null) {
+                recordLabFailure(
+                    FailureDiagnostics.Stage.RESTORE,
+                    FailureDiagnostics.Reason.PERMISSION_DENIED,
+                    FailureDiagnostics.Feature.PRIVILEGE,
+                )
+            }
             uiState = uiState.copy(
                 showPostExportRestoreDialog = false,
                 isolationSnapshot = snapshot,
@@ -722,7 +775,7 @@ internal fun LabWorkbenchScreen(
             }
 
             if (showingPreview) {
-                val preview = state.preview!!
+                val preview = state.preview ?: return@LazyColumn
                 item("preview_privacy") {
                     AppCard(Modifier.testTag("lab_preview_summary_card")) {
                         Column(
@@ -1074,26 +1127,52 @@ private fun PreviewEntryCard(
                 }
             }
             AppSettingsReveal(visible = expanded && entry.textPreview != null) {
+                val fullText = entry.textPreview.orEmpty()
+                val initialLimit = 12_000
+                var showFullContent by remember(entry.path) { mutableStateOf(false) }
+                val visibleText = if (showFullContent || fullText.length <= initialLimit) {
+                    fullText
+                } else {
+                    fullText.take(initialLimit)
+                }
                 AppDivider()
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 12.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(AppPalette.text().copy(alpha = 0.04f))
-                        .heightIn(max = 220.dp)
-                        .verticalScroll(rememberScrollState())
-                        .horizontalScroll(rememberScrollState())
-                        .padding(12.dp)
-                        .testTag("lab_preview_content_${entry.path}"),
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    SelectionContainer {
-                        Text(
-                            text = entry.textPreview.orEmpty().take(12_000),
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = AppPalette.text(),
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(AppPalette.text().copy(alpha = 0.04f))
+                            .heightIn(max = if (showFullContent) 420.dp else 220.dp)
+                            .verticalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState())
+                            .padding(12.dp)
+                            .testTag("lab_preview_content_${entry.path}"),
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = visibleText,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = AppPalette.text(),
+                            )
+                        }
+                    }
+                    if (!showFullContent && fullText.length > initialLimit) {
+                        TextButton(
+                            text = "展开完整脱敏内容（共 ${fullText.length} 字符）",
+                            onClick = { showFullContent = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("lab_preview_show_full_${entry.path}"),
+                            minHeight = 48.dp,
+                            cornerRadius = 14.dp,
+                            colors = ButtonDefaults.textButtonColors(),
                         )
                     }
                 }

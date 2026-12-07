@@ -43,8 +43,8 @@ internal fun LabIsolationStatusBanner(
     onRestore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val amberContainer = if (dark) Color(0x33F59E0B) else Color(0x1FD97706)
-    val amberContent = if (dark) Color(0xFFFBBF24) else Color(0xFFB45309)
+    val amberContainer = AppPalette.warningContainer()
+    val amberContent = AppPalette.warningForeground()
 
     when {
         snapshot.showPersistentRestoreBanner -> {

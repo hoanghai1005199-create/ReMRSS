@@ -4,6 +4,8 @@
     <color name="remrss_primary">#246BDF</color>
     <color name="remrss_destructive">#B42318</color>
     <color name="remrss_on_destructive">#FFFFFF</color>
+    <color name="remrss_warning_container">#1FD97706</color>
+    <color name="remrss_warning_foreground">#B45309</color>
     <color name="remrss_background">#F3F3F5</color>
     <color name="remrss_surface">#FFFFFF</color>
     <color name="remrss_foreground">#19191C</color>
