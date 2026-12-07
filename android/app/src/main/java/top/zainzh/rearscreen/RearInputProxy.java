@@ -21,6 +21,7 @@ final class RearInputProxy {
     private static final java.util.concurrent.atomic.AtomicLong generationSequence = new java.util.concurrent.atomic.AtomicLong();
     private final Guard guard;
     private volatile Session current;
+    private String labForcedTouchDevicePath;
     private volatile String lastStatus = "{\"state\":\"stopped\"}";
     RearInputProxy(Guard guard) { this.guard = guard; }
     private static boolean waitForProcess(Process process, long milliseconds) throws InterruptedException {
@@ -34,6 +35,11 @@ final class RearInputProxy {
     }
     synchronized String start(String path, int task, IBinder owner) throws Exception {
         return start(path, task, owner, RearDisplay.requireId());
+    }
+    synchronized String startLab(String path, int task, IBinder owner, String forcedTouchDevicePath) throws Exception {
+        labForcedTouchDevicePath = forcedTouchDevicePath;
+        try { return start(path, task, owner, RearDisplay.requireId()); }
+        finally { labForcedTouchDevicePath = null; }
     }
     synchronized String start(String path, int task, IBinder owner, int display) throws Exception {
         return start(path, task, owner, display, null);
@@ -98,7 +104,7 @@ final class RearInputProxy {
                 throw new IllegalStateException("controlled_start_reader_busy");
             }
             next = new Session(file.getPath(), task, owner, display, feedback, viewport, menu,
-                    contentRotation, acceptedInteraction, lifecycle);
+                    contentRotation, acceptedInteraction, lifecycle, labForcedTouchDevicePath);
             current = next;
             if (lifecycle != null && !lifecycle.record("ALLOCATED", next.id, next.generation, task, display))
                 throw new IOException("reader_allocation_receipt_rejected");
@@ -343,6 +349,7 @@ final class RearInputProxy {
         long resumeRequestedEpoch = -1;
         boolean readerReadySeen;
         volatile String reason = "starting", node = "";
+        final String forcedTouchDevicePath;
         Process process;
         BufferedWriter commands;
         RearTouchState state;
@@ -370,9 +377,11 @@ final class RearInputProxy {
         }
         Session(String path, int task, IBinder owner, int display, RearTouchRouter.Feedback feedback,
                 RearCastViewport viewport, RearTouchRouter.Menu menu, int contentRotation,
-                AcceptedInteraction acceptedInteraction, LifecycleReceipt lifecycle) throws Exception {
+                AcceptedInteraction acceptedInteraction, LifecycleReceipt lifecycle,
+                String forcedTouchDevicePath) throws Exception {
             this.path = path; this.task = task; this.owner = owner; this.display = display; this.feedback = feedback;
             this.lifecycle = lifecycle;
+            this.forcedTouchDevicePath = forcedTouchDevicePath;
             this.viewport = viewport; this.safeViewport = viewport == null ? null : RearCastGeometry.read(); this.menu = menu;
             this.contentRotation = contentRotation; this.acceptedInteraction = acceptedInteraction;
             gestureClock = new PausableGestureClock(gestureTimer, () -> {
@@ -543,7 +552,8 @@ final class RearInputProxy {
                 }
             }, viewport);
             state.configure(viewport, contentRotation, SystemClock.uptimeMillis());
-            RearInputPolicy.Device device = wallpaperTouch == null ? RearInputDevices.require() : wallpaperTouch.device;
+            RearInputPolicy.Device device = wallpaperTouch == null
+                    ? RearInputDevices.require(forcedTouchDevicePath) : wallpaperTouch.device;
             node = device.path;
             geometry();
             router = new RearTouchRouter(state, width, height, density, !RearDisplay.isRear(display), time -> {

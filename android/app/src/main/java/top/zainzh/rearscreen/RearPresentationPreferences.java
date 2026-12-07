@@ -2,6 +2,9 @@ package top.zainzh.rearscreen;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import top.zainzh.rearscreen.lab.LabCompatibilityOverridesRuntime;
+import top.zainzh.rearscreen.lab.LabCompatibilityOverrides;
+import top.zainzh.rearscreen.lab.ViewportMode;
 
 /** Per-App presentation; save confirmed menu results, never in-flight requests. */
 public final class RearPresentationPreferences {
@@ -17,8 +20,18 @@ public final class RearPresentationPreferences {
         SharedPreferences p = preferences(context);
         int rotation = p.getInt(key("rotation", packageName), -1);
         // A saved 0° is a deliberate landscape override, not the absence of a setting.
-        return new Selection(rotation >= 0 && rotation <= 3 ? rotation : null,
-                p.getBoolean(key("full", packageName), false));
+        Integer selectedRotation = rotation >= 0 && rotation <= 3 ? rotation : null;
+        boolean selectedFull = p.getBoolean(key("full", packageName), false);
+        if (BuildConfig.LAB_DIAGNOSTICS) {
+            LabCompatibilityOverrides overrides = LabCompatibilityOverridesRuntime.current(context);
+            if (overrides.getRotationPolicyOverride() != top.zainzh.rearscreen.lab.RotationPolicyOverride.DEFAULT) {
+                selectedRotation = LabCompatibilityOverrides.resolveRotation(overrides, selectedRotation, null);
+            }
+            ViewportMode selectedViewport = LabCompatibilityOverrides.resolveViewport(overrides,
+                    selectedFull ? ViewportMode.FULL : ViewportMode.SAFE_AREA);
+            selectedFull = selectedViewport == ViewportMode.FULL;
+        }
+        return new Selection(selectedRotation, selectedFull);
     }
     public static void saveRotation(Context context, String packageName, int rotation) {
         RearCastViewport.validateContentRotation(rotation);

@@ -369,5 +369,8 @@ interface ITaskService {
             String readerPath, int host, int density, String packageName, IBinder owner, IRearGestureListener gestures,
             String viewport, boolean compatibility, int rotation, boolean full, IRearNotificationTarget target,
             boolean locked, boolean homeOnly, ISceneTaskActionGate ownerGate) = 104;
+    /** Lab-only variant that may pin an explicitly selected eligible touch node. */
+    String startRearInputProxyWithDevice(String readerPath, int taskId, IBinder owner,
+            String forcedTouchDevicePath) = 105;
 }
 

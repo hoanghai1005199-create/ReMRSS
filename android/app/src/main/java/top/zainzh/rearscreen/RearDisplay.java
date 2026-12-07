@@ -9,6 +9,7 @@ import org.json.JSONObject;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import top.zainzh.rearscreen.lab.LabCompatibilityOverridesRuntime;
 
 /** Shared physical-panel identity. No guessed display number is returned on discovery failure. */
 public final class RearDisplay {
@@ -62,6 +63,13 @@ public final class RearDisplay {
                 trustedId = state.optInt("selectedId", -1); trustedUnique = state.optString("selectedUnique", "");
                 selected = trustedId > 0 ? trustedId : -1;
                 reason = "service_identity: " + state.optString("reason", "unknown");
+                if (BuildConfig.LAB_DIAGNOSTICS && app != null) {
+                    Integer forcedId = LabCompatibilityOverridesRuntime.current(app).getForcedRearDisplayId();
+                    if (forcedId != null && hasPhysicalCandidate(state.optJSONArray("displays"), forcedId)) {
+                        selected = forcedId;
+                        reason = "forced_lab_override";
+                    }
+                }
                 lastRead = now;
                 return selected;
             }
@@ -71,9 +79,31 @@ public final class RearDisplay {
                 if (c != null) { selected = c.id; reason = "secondary_internal_panel"; }
                 else reason = "missing_or_ambiguous_internal_panel";
             }
+            if (BuildConfig.LAB_DIAGNOSTICS && app != null) {
+                Integer forcedId = LabCompatibilityOverridesRuntime.current(app).getForcedRearDisplayId();
+                if (forcedId != null) for (RearDisplayPolicy.Candidate candidate : all) {
+                    if (candidate.id == forcedId && candidate.width > 1 && candidate.height > 1 && candidate.physical()) {
+                        selected = forcedId;
+                        reason = "forced_lab_override";
+                        break;
+                    }
+                }
+            }
         } catch (Exception e) { reason = e.getClass().getSimpleName() + ": " + e.getMessage(); }
         lastRead = now;
         return selected;
+    }
+    private static boolean hasPhysicalCandidate(JSONArray candidates, int id) {
+        if (candidates == null) return false;
+        for (int index = 0; index < candidates.length(); index++) {
+            JSONObject candidate = candidates.optJSONObject(index);
+            if (candidate == null || candidate.optInt("id", -1) != id
+                    || candidate.optInt("width") < 2 || candidate.optInt("height") < 2) continue;
+            int type = candidate.optInt("type", -1);
+            String unique = candidate.optString("unique", "");
+            return type == 1 || type == 0 && unique.startsWith("local:");
+        }
+        return false;
     }
     static Object global() throws Exception {
         return Class.forName("android.hardware.display.DisplayManagerGlobal").getMethod("getInstance").invoke(null);
