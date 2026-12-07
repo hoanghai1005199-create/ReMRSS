@@ -3,4 +3,18 @@
     <string name="lab_disclaimer_title">僅供指定相容性聯調</string>
     <string name="lab_disclaimer_body">此版本由維護者本機建置，僅供指定相容性測試。資料僅保存在本機，不會自動上傳。請勿作為日常正式版使用。</string>
     <string name="lab_updates_disabled_summary">聯調版已停用正式版更新</string>
+    <string name="lab_probe_action">開始機型測繪</string>
+    <string name="lab_probe_running">正在收集相容性資訊…</string>
+    <string name="lab_probe_preview_title">檢查採樣包</string>
+    <string name="lab_probe_preview_privacy">分享前請檢查每個檔案和去識別文字。資料不會自動上傳。</string>
+    <string name="lab_bundle_share">系統分享</string>
+    <string name="lab_bundle_save_downloads">另存至下載目錄</string>
+    <string name="lab_bundle_download_path">已儲存至 Download/ReMRSS-Lab/%1$s</string>
+    <string name="lab_bundle_copy_filename">複製檔案名稱</string>
+    <string name="lab_bundle_recent_title">最近的採樣包</string>
+    <string name="lab_bundle_reshare">重新分享</string>
+    <string name="lab_bundle_delete">刪除採樣包</string>
+    <string name="lab_bundle_optional_attachment">選用附件（預設不勾選）</string>
+    <string name="lab_bundle_known_gaps">未能取得的資訊</string>
+    <string name="lab_bundle_open_issue">複製摘要並開啟 GitHub</string>
 </resources>

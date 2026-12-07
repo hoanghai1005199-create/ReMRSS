@@ -109,6 +109,62 @@ public final class TaskServiceManager {
         }
     }
 
+    /** Read-only bridge for lab diagnostics; never binds, requests authorization, or accepts arbitrary shell. */
+    public static boolean isConnectedForLab() {
+        return peekConnectedService() != null;
+    }
+
+    public static String readCompatibilityDiagnosticsForLab() {
+        ITaskService service = peekConnectedService();
+        if (service == null) return null;
+        try {
+            String result = service.getCompatibilityDiagnostics();
+            return isConnectedServiceCurrent(service) ? result : null;
+        } catch (RemoteException unavailable) {
+            return null;
+        }
+    }
+
+    public static String readRearPhysicalDisplayIdForLab() {
+        ITaskService service = peekConnectedService();
+        if (service == null) return null;
+        try {
+            String result = service.getRearPhysicalDisplayId();
+            return isConnectedServiceCurrent(service) ? result : null;
+        } catch (RemoteException unavailable) {
+            return null;
+        }
+    }
+
+    public static String readRearCastViewportForLab() {
+        ITaskService service = peekConnectedService();
+        if (service == null) return null;
+        try {
+            String result = service.getRearCastViewport();
+            return isConnectedServiceCurrent(service) ? result : null;
+        } catch (RemoteException unavailable) {
+            return null;
+        }
+    }
+
+    public static String runReadOnlyShellForLab(String command) {
+        if (!"dumpsys display".equals(command)
+                && !"dumpsys window displays".equals(command)
+                && !"dumpsys input".equals(command)
+                && !"getevent -pl".equals(command)
+                && !"cmd package query-activities -a android.intent.action.MAIN -c android.intent.category.LAUNCHER".equals(command)) {
+            throw new IllegalArgumentException("Unsupported lab probe command");
+        }
+        ITaskService service = peekConnectedService();
+        if (service == null) return null;
+        try {
+            String result = service.executeShellCommandWithResult(command);
+            return isConnectedServiceCurrent(service) ? result : null;
+        } catch (RemoteException unavailable) {
+            return null;
+        }
+    }
+
     private static ITaskService peekConnectedService() {
         IBinder connected = INSTANCE.binder;
         if (connected == null) return null;

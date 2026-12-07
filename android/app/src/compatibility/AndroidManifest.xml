@@ -3,6 +3,15 @@
     <application
         android:icon="@mipmap/ic_launcher_compat"
         tools:replace="android:icon">
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.labbundles"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/lab_bundle_paths" />
+        </provider>
         <meta-data
             android:name="top.zainzh.rearscreen.LAB_DIAGNOSTICS"
             android:value="true" />
