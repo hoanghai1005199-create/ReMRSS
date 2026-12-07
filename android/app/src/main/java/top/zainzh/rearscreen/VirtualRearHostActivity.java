@@ -1189,6 +1189,23 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
     private void abortCandidate(String reason, boolean restorePreviousOutput) {
         String token = candidateToken;
         boolean notification = candidateNotification != null;
+        String operationId = candidateOperationId;
+        if (notification && operationId != null && !operationId.isEmpty()) {
+            boolean admissionRejected = "notification_runtime_policy_rejected".equals(reason);
+            boolean cancelled = "candidate_cancelled".equals(reason) || "controlled_cancel".equals(reason)
+                    || "controlled_cancel_after_commit".equals(reason);
+            FailureDiagnostics.Record diagnostic = admissionRejected
+                    ? FailureDiagnostics.notificationAdmissionRejectedRecord(operationId, System.currentTimeMillis())
+                    : new FailureDiagnostics.Record(operationId, System.currentTimeMillis(),
+                            FailureDiagnostics.Feature.NOTIFICATION,
+                            FailureDiagnostics.Entry.NOTIFICATION_ACTION,
+                            FailureDiagnostics.Stage.RENDER,
+                            cancelled ? FailureDiagnostics.Outcome.SKIPPED : FailureDiagnostics.Outcome.FAILED,
+                            cancelled ? FailureDiagnostics.Reason.UNKNOWN
+                                    : FailureDiagnostics.Reason.NOTIFICATION_DISPLAY_FAILED,
+                            java.util.Collections.<FailureDiagnostics.Evidence>emptySet());
+            FailureDiagnostics.INSTANCE.record(this, diagnostic);
+        }
         DebugControlledCastLateFailure.clearIfNotInjected();
         if (token != null) abortCandidateBackend(token);
         SurfaceView view = candidateOutput;
@@ -1812,6 +1829,8 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
                         return;
                     }
                     if (!lockedNotificationSessionPolicy.acceptRunningSession(session, notice, state, this)) {
+                        NotificationService.recordLockedNotificationAdmissionRejected(
+                                notice.diagnosticOperationId);
                         finish();
                         return;
                     }

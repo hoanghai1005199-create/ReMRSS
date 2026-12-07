@@ -34,6 +34,7 @@ final class RearNotificationCastRequest {
     final String packageName;
     final boolean locked;
     final boolean homeOnly;
+    final String diagnosticOperationId = UUID.randomUUID().toString();
     private final String notificationKey;
     private final long postTime;
     private final String ticket = UUID.randomUUID().toString();

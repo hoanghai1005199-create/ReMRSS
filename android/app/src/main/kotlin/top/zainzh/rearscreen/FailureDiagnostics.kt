@@ -319,9 +319,30 @@ internal object FailureDiagnostics {
             .put("unobservedFeatures", unobservedFeatures)
             .put("knownGaps", gaps)
             .put("recordsTrimmed", ledger.evicted + expired + kept.trimmed)
-            .put("records", JSONArray().apply { kept.records.forEach { put(it.toJson()) } })
+            .put("records", reportRecords(kept.records))
             .put("aggregates", JSONArray().apply { kept.aggregates.forEach { put(it.toJson()) } })
     }
+
+    /** Produces the same typed failure payload embedded in the user's shared report. */
+    internal fun reportRecords(records: List<Record>): JSONArray = JSONArray().apply {
+        records.forEach { put(it.toJson()) }
+    }
+
+    /** A locked-notification host that fails its final admission gate never became visible. */
+    @JvmStatic
+    fun notificationAdmissionRejectedRecord(
+        operationId: String,
+        timestampMs: Long = System.currentTimeMillis(),
+    ) = Record(
+        operationId = operationId,
+        timestampMs = timestampMs,
+        feature = Feature.NOTIFICATION,
+        entry = Entry.NOTIFICATION_ACTION,
+        stage = Stage.RENDER,
+        outcome = Outcome.REJECTED,
+        reason = Reason.NOTIFICATION_DISPLAY_FAILED,
+        evidence = emptySet(),
+    )
 
     private data class Ledger(
         val records: List<Record> = emptyList(),

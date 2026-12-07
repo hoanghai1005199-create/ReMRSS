@@ -1270,6 +1270,15 @@ public class NotificationService extends NotificationListenerService {
             notificationDiagnosticOperations.remove(sessionId, operationId);
     }
 
+    /** Records failure of the final lock-screen host admission against the triggering notification operation. */
+    static void recordLockedNotificationAdmissionRejected(String operationId) {
+        NotificationService service = instance;
+        if (service != null && operationId != null && !operationId.isEmpty())
+            FailureDiagnostics.INSTANCE.record(service,
+                    FailureDiagnostics.notificationAdmissionRejectedRecord(
+                            operationId, System.currentTimeMillis()));
+    }
+
     private boolean isPrimaryKeyguardLocked() {
         android.app.KeyguardManager keyguard = (android.app.KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
         return keyguard != null && keyguard.isKeyguardLocked();
