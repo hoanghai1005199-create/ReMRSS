@@ -267,6 +267,38 @@ public final class TaskServiceManager {
         }
     }
 
+    /** Captures one optional PNG screenshot from the rear display strictly during lab session capture. */
+    public static byte[] captureRearScreenshotPngForLab() {
+        if (!BuildConfig.LAB_DIAGNOSTICS) return null;
+        ITaskService service = peekConnectedService();
+        if (service == null) return null;
+        android.os.ParcelFileDescriptor pfd = null;
+        try {
+            int[] metadata = new int[3];
+            pfd = service.captureRearScreenshot(metadata);
+            if (pfd == null || !isConnectedServiceCurrent(service)) return null;
+            try (java.io.InputStream in = new android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd);
+                 java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+                pfd = null; // closed by AutoCloseInputStream
+                byte[] buffer = new byte[8192];
+                int read;
+                int total = 0;
+                while ((read = in.read(buffer)) != -1) {
+                    total += read;
+                    if (total > 4 * 1024 * 1024) return null;
+                    out.write(buffer, 0, read);
+                }
+                return out.size() > 0 ? out.toByteArray() : null;
+            }
+        } catch (Exception unavailable) {
+            return null;
+        } finally {
+            if (pfd != null) {
+                try { pfd.close(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
     private static ITaskService peekConnectedService() {
         IBinder connected = INSTANCE.binder;
         if (connected == null) return null;

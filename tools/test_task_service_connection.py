@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = 'top/zainzh/rearscreen'
 STUBS = {
 'android/annotation/SuppressLint.java': 'package android.annotation; public @interface SuppressLint { String[] value(); }',
- f'{PACKAGE}/RearDisplay.java': 'package top.zainzh.rearscreen; public class RearDisplay {static void attach(ITaskService s){} static int requireId(){return 1;} static int id(){return 1;} }',
+ f'{PACKAGE}/RearDisplay.java': 'package top.zainzh.rearscreen; public class RearDisplay {static void attach(ITaskService s){} static void invalidateSelectionCache(){} static int requireId(){return 1;} static int id(){return 1;} }',
 'android/content/ComponentName.java': '''package android.content; public class ComponentName { public ComponentName(String p,String c){} }''',
 'android/content/Context.java': '''package android.content; public class Context {
  public static final java.util.List<Intent> started=new java.util.ArrayList<>(),stopped=new java.util.ArrayList<>();
@@ -32,8 +32,10 @@ STUBS = {
  public String getString(String k,String d){return values.containsKey(k)?(String)values.get(k):d;}
  public Editor edit(){return new Editor();} public class Editor { public Editor putString(String k,String v){values.put(k,v);return this;} public Editor putBoolean(String k,boolean v){values.put(k,v);return this;} public void apply(){} }
 }''',
-'org/json/JSONObject.java': '''package org.json; public class JSONObject { private String text; public JSONObject(String s){text=s;} public String optString(String k,String fallback){return text.contains("running")?"running":fallback;} }''',
-f'{PACKAGE}/MainActivity.java': 'package top.zainzh.rearscreen; class MainActivity {static final String EXTRA_NAVIGATION_TARGET="native_navigation_target";}',
+'org/json/JSONObject.java': '''package org.json; public class JSONObject { public static final Object NULL=new Object(); private String text=""; public JSONObject(){} public JSONObject(String s){text=s;} public JSONObject put(String k,Object v){return this;} public String optString(String k,String fallback){return text.contains("running")?"running":fallback;} public String toString(){return "{}";} }''',
+'android/util/Base64.java': '''package android.util; public class Base64 { public static final int NO_WRAP=2; public static String encodeToString(byte[] b,int f){return "";} }''',
+f'{PACKAGE}/CastTileUriActivity.java': 'package top.zainzh.rearscreen; public class CastTileUriActivity extends UriReceiverActivity {}',
+f'{PACKAGE}/MainActivity.java': 'package top.zainzh.rearscreen; class MainActivity {static final String EXTRA_NAVIGATION_TARGET="native_navigation_target"; static final String EXTRA_SCREENSHOT_TILE="screenshot_tile";}',
 'android/provider/Settings.java': 'package android.provider; public class Settings {public static final String ACTION_MANAGE_OVERLAY_PERMISSION="android.settings.action.MANAGE_OVERLAY_PERMISSION"; public static boolean overlay;public static int checks;public static boolean canDrawOverlays(android.content.Context c){checks++;return overlay;} }',
 f'{PACKAGE}/ScreenRecordService.java': '''package top.zainzh.rearscreen;
 class ScreenRecordService {
@@ -66,8 +68,16 @@ f'{PACKAGE}/RootBackend.java': '''package top.zainzh.rearscreen; import android.
 'android/content/Intent.java': '''package android.content; public class Intent { public static final String ACTION_VIEW="android.intent.action.VIEW"; public static final int FLAG_ACTIVITY_NEW_TASK=0x10000000,FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS=0x00800000; public Class<?> target; public android.net.Uri data; public String action; public int activityFlags; private java.util.Map<String,Boolean> flags=new java.util.HashMap<>(); public Intent(Context c,Class<?> t){target=t;} public Intent(String a,android.net.Uri u){action=a;data=u;} public Intent putExtra(String n,int v){return this;} public Intent setAction(String a){action=a;return this;} public Intent addFlags(int f){activityFlags|=f;return this;} public Intent setData(android.net.Uri u){data=u;return this;} public Intent putExtra(String n,String v){return this;} public Intent putExtra(String n,boolean v){flags.put(n,v);return this;} public boolean getBooleanExtra(String n,boolean d){return flags.getOrDefault(n,d);} }''',
 'android/app/PendingIntent.java': '''package android.app; public class PendingIntent { public static final int FLAG_UPDATE_CURRENT=1,FLAG_IMMUTABLE=2; public static int lastFlags; public android.content.Intent intent; public static PendingIntent getActivity(android.content.Context c,int request,android.content.Intent i,int flags){PendingIntent p=new PendingIntent();p.intent=i;lastFlags=flags;return p;} }''',
 'android/net/Uri.java': '''package android.net; public class Uri { private String value; public static Uri parse(String s){Uri u=new Uri();u.value=s;return u;} public static Uri fromParts(String scheme,String ssp,String fragment){return parse(scheme+":"+ssp);} public String toString(){return value;} }''',
-f'{PACKAGE}/BuildConfig.java': '''package top.zainzh.rearscreen; public class BuildConfig { public static boolean INPUT_PROXY_PROTOTYPE=false; public static final boolean DEBUG=true; public static final String URI_SCHEME="mrss-debug"; public static final String APPLICATION_ID="test.mrss"; }''',
-f'{PACKAGE}/UriCommandService.java': '''package top.zainzh.rearscreen; public class UriCommandService {}''',
+f'{PACKAGE}/BuildConfig.java': '''package top.zainzh.rearscreen; public class BuildConfig { public static boolean INPUT_PROXY_PROTOTYPE=false; public static final boolean LAB_DIAGNOSTICS=false; public static final boolean DEBUG=true; public static final String URI_SCHEME="mrss-debug"; public static final String APPLICATION_ID="test.mrss"; }''',
+'android/os/ParcelFileDescriptor.java': '''package android.os; import java.io.*; public class ParcelFileDescriptor implements Closeable { public void close() throws IOException {} public static class AutoCloseInputStream extends InputStream { public AutoCloseInputStream(ParcelFileDescriptor pfd){} public int read(){return -1;} } }''',
+f'{PACKAGE}/FailureDiagnostics.java': '''package top.zainzh.rearscreen; import android.content.Context; public final class FailureDiagnostics { public enum Feature { CAST, DISPLAY, CHARGING, NOTIFICATION, WALLPAPER, SCREENSHOT, RECORDING, MOD, UPDATE, PRIVILEGE } public enum CastMode { DIRECT, VIRTUAL, UNKNOWN } public enum Entry { PAGE, TILE, URI, NOTIFICATION_ACTION, BACKGROUND } public enum Stage { CONNECTING, AUTHORIZING, SERVICE_READY, SERVICE_DISCONNECTED, TRIGGERED, PREPARE, START, VERIFY, CAPTURE, SAVE, HANDOFF, APPLY, RESTORE } public enum Outcome { COMPLETED, SKIPPED, REJECTED, PARTIAL, FAILED, UNCONFIRMED } public enum Reason { UNKNOWN, TIMEOUT, PERMISSION_DENIED, AUTHORIZATION_REQUIRED, BACKEND_UNAVAILABLE, BIND_FAILED, SERVICE_DISCONNECTED, CAPABILITY_UNAVAILABLE, OCCUPANCY_UNKNOWN, RESOURCE_BUSY, CAPTURE_FAILED, STORAGE_FAILED } public enum PrivilegeBackend { SHIZUKU, ROOT } public static void recordPrivilegeConnection(Context c, String op, Stage s, Outcome o, Reason r, PrivilegeBackend sel, PrivilegeBackend act) {} }''',
+f'{PACKAGE}/CastFailureDiagnostics.java': '''package top.zainzh.rearscreen; import android.content.Context; public final class CastFailureDiagnostics { public static String newOperationId(){return "op-stub";} public static void record(Context c, String op, Object e, Object s, Object o, Object r) {} public static void record(Context c, String op, Object e, Object s, Object o, Object r, Object sm, Object am) {} public static void recordTileStartRejected(Context c, String op, Object r, boolean v) {} public static void recordTileStartOutcome(Context c, String op, boolean ok, boolean v) {} }''',
+f'{PACKAGE}/lab/InputRoutingOverride.java': '''package top.zainzh.rearscreen.lab; public enum InputRoutingOverride { DEFAULT, FORCE_INPUT_PROXY, FORCE_DIRECT_TOUCH }''',
+f'{PACKAGE}/lab/PrivilegeBackendChoice.java': '''package top.zainzh.rearscreen.lab; public enum PrivilegeBackendChoice { SHIZUKU, ROOT }''',
+f'{PACKAGE}/lab/LabCompatibilityOverrides.java': '''package top.zainzh.rearscreen.lab; public final class LabCompatibilityOverrides { public Integer getForcedRearDisplayId(){return null;} public String getForcedTouchDevicePath(){return null;} public InputRoutingOverride getInputRoutingOverride(){return InputRoutingOverride.DEFAULT;} public int getVerificationTimeoutMultiplier(){return 1;} public static PrivilegeBackendChoice resolvePrivilegeBackend(LabCompatibilityOverrides o, PrivilegeBackendChoice a, boolean s, boolean r){return a;} public static long resolveVerificationTimeout(LabCompatibilityOverrides o, long base){return base;} }''',
+f'{PACKAGE}/lab/LabCompatibilityOverridesRuntime.java': '''package top.zainzh.rearscreen.lab; import android.content.Context; public final class LabCompatibilityOverridesRuntime { public static LabCompatibilityOverrides current(Context c){return new LabCompatibilityOverrides();} }''',
+f'{PACKAGE}/lab/LabShellOverrides.java': '''package top.zainzh.rearscreen.lab; import android.content.Context; public final class LabShellOverrides { public static final String FILE_PATH="/data/local/tmp/remrss_lab_overrides.json"; public static void publish(Context c, LabCompatibilityOverrides o){} public static String commandFor(LabCompatibilityOverrides o){return null;} }''',
+f'{PACKAGE}/UriCommandService.java': '''package top.zainzh.rearscreen; public class UriCommandService { public static final String EXTRA_SCREENSHOT_TILE="screenshot_tile"; }''',
 f'{PACKAGE}/UriReceiverActivity.java': '''package top.zainzh.rearscreen; public class UriReceiverActivity {}''',
 f'{PACKAGE}/RearCastMode.java': '''package top.zainzh.rearscreen; public class RearCastMode { public static boolean virtual=true; public static boolean useVirtual(android.content.Context c){return virtual;} }''',
 'android/content/ServiceConnection.java': '''package android.content; public interface ServiceConnection { void onServiceConnected(ComponentName n,android.os.IBinder b); void onServiceDisconnected(ComponentName n); }''',
@@ -103,6 +113,12 @@ f'{PACKAGE}/RearCastMode.java': '''package top.zainzh.rearscreen; public class R
 }''',
 f'{PACKAGE}/ITaskService.java': '''package top.zainzh.rearscreen; public interface ITaskService {
  String getRearDisplayState() throws android.os.RemoteException;
+ default String getCompatibilityDiagnostics() throws android.os.RemoteException {return null;}
+ default String getRearPhysicalDisplayId() throws android.os.RemoteException {return null;}
+ default String getRearCastViewport() throws android.os.RemoteException {return null;}
+ default String executeShellCommandWithResult(String cmd) throws android.os.RemoteException {return null;}
+ default boolean executeShellCommand(String cmd) throws android.os.RemoteException {return false;}
+ default android.os.ParcelFileDescriptor captureRearScreenshot(int[] metadata) throws android.os.RemoteException {return null;}
  android.os.IBinder asBinder(); String getForegroundAppOnDisplay(int d); String getDisplayCastOccupancy(int d); String getCurrentForegroundApp(); default String getRearVirtualCastStatus(){return "{}";} default String getRearInputProxyStatus(){return "{}";} default void stopRearVirtualCast(String s){} default void stopRearInputProxy(String s){} boolean disableSubScreenLauncher(); boolean enableSubScreenLauncher(); boolean moveTaskToDisplay(int t,int d); boolean launchWakeActivity(int d); boolean collapseStatusBar();
  class Stub { public static ITaskService asInterface(android.os.IBinder b){return (ITaskService)b;} }
 }''',
@@ -316,7 +332,7 @@ public class ConnectionRegressionTest {
       case "tile_direct_route": RearCastMode.virtual=false;
       case "tile_virtual_route":
        tile.onClick();
-       check(Context.started.size()==1&&Context.started.get(0).target==UriReceiverActivity.class
+       check(Context.started.size()==1&&Context.started.get(0).target==CastTileUriActivity.class
         &&Context.started.get(0).data.toString().equals("mrss-debug://switch?current=1")
         &&Intent.ACTION_VIEW.equals(Context.started.get(0).action)
         &&Context.started.get(0).getBooleanExtra("fromQuickSettings",false)&&service.moves==0,"tile lost the foreground Activity route");

@@ -41,8 +41,9 @@ class LabSessionCaptureComposeTest {
     val compose = createComposeRule()
 
     @Test
-    fun captureCardTransitionsFromIdleToRecordingWithCountdownAndStopAction() {
+    fun captureCardTransitionsFromIdleToRecordingWithCountdownScreenshotAndStopAction() {
         var stopped = false
+        var attached = 0
 
         compose.setContent {
             var captureState by remember { mutableStateOf<LabSessionCaptureState>(LabSessionCaptureState.IDLE) }
@@ -55,8 +56,13 @@ class LabSessionCaptureComposeTest {
                                 startedAtMs = 1_000L,
                                 elapsedMs = 45_000L,
                                 remainingMs = 135_000L,
-                                attachedScreenshotsCount = 1,
+                                attachedScreenshotsCount = 0,
                             )
+                        },
+                        onAttachScreenshot = {
+                            attached++
+                            val current = captureState as? LabSessionCaptureState.RECORDING ?: return@LabSessionCaptureCard
+                            captureState = current.copy(attachedScreenshotsCount = current.attachedScreenshotsCount + 1)
                         },
                         onStopCapture = {
                             stopped = true
@@ -71,6 +77,8 @@ class LabSessionCaptureComposeTest {
         compose.onNodeWithTag("lab_session_elapsed_text").assertIsDisplayed()
         compose.onNodeWithText("0:45 / 3:00").assertIsDisplayed()
         compose.onNodeWithTag("lab_session_progress").assertIsDisplayed()
+        compose.onNodeWithTag("lab_session_attach_screenshot_button").assertIsDisplayed().performClick()
+        assertTrue(attached == 1)
         compose.onNodeWithTag("lab_session_stop_button").assertIsDisplayed().performClick()
         assertTrue(stopped)
     }

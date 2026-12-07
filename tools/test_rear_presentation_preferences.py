@@ -9,13 +9,22 @@ STUBS = {
  interface Editor {Editor putInt(String k,int v);Editor putBoolean(String k,boolean v);void apply();}}
 ''',
     'android/content/Context.java': '''package android.content;import java.util.*;public class Context {
- public static final int MODE_PRIVATE=0;static final Map<String,Map<String,Object>> disk=new HashMap<>();
+ public static final int MODE_PRIVATE=0;public static final String DISPLAY_SERVICE="display";static final Map<String,Map<String,Object>> disk=new HashMap<>();
+ public Object getSystemService(String n){return null;}
+ public Object getSystemService(Class<?> c){return null;}
  public SharedPreferences getSharedPreferences(String name,int mode){Map<String,Object> data=disk.computeIfAbsent(name,k->new HashMap<>());
  return new SharedPreferences(){public int getInt(String k,int v){return (Integer)data.getOrDefault(k,v);}
  public boolean getBoolean(String k,boolean v){return (Boolean)data.getOrDefault(k,v);}
  public Editor edit(){return new Editor(){Map<String,Object> pending=new HashMap<>();public Editor putInt(String k,int v){pending.put(k,v);return this;}
  public Editor putBoolean(String k,boolean v){pending.put(k,v);return this;}public void apply(){data.putAll(pending);}};}};}}
 ''',
+    'android/view/Display.java': '''package android.view;public class Display{public static final int DEFAULT_DISPLAY=0;public boolean isValid(){return true;}public int getRotation(){return 0;}}''',
+    'android/hardware/display/DisplayManager.java': '''package android.hardware.display;import android.view.Display;public class DisplayManager{public Display getDisplay(int id){return null;}}''',
+    'top/zainzh/rearscreen/BuildConfig.java': '''package top.zainzh.rearscreen;public final class BuildConfig{public static final boolean LAB_DIAGNOSTICS=false;}''',
+    'top/zainzh/rearscreen/lab/ViewportMode.java': '''package top.zainzh.rearscreen.lab;public enum ViewportMode{SAFE_AREA,FULL}''',
+    'top/zainzh/rearscreen/lab/RotationPolicyOverride.java': '''package top.zainzh.rearscreen.lab;public enum RotationPolicyOverride{DEFAULT,LOCK_0,LOCK_90,LOCK_180,LOCK_270,FOLLOW_MAIN}''',
+    'top/zainzh/rearscreen/lab/LabCompatibilityOverrides.java': '''package top.zainzh.rearscreen.lab;public final class LabCompatibilityOverrides{public RotationPolicyOverride getRotationPolicyOverride(){return RotationPolicyOverride.DEFAULT;}public static Integer resolveRotation(LabCompatibilityOverrides o,Integer a,Integer m){return a;}public static ViewportMode resolveViewport(LabCompatibilityOverrides o,ViewportMode a){return a;}}''',
+    'top/zainzh/rearscreen/lab/LabCompatibilityOverridesRuntime.java': '''package top.zainzh.rearscreen.lab;import android.content.Context;public final class LabCompatibilityOverridesRuntime{public static LabCompatibilityOverrides current(Context c){return new LabCompatibilityOverrides();}}''',
     'top/zainzh/rearscreen/platform/RearCapabilityCore.java': '''package top.zainzh.rearscreen.platform; public final class RearCapabilityCore { public static boolean isActiveSceneTaskForeground(String s,int d){return false;} public static boolean hasActiveScenePackage(String s){return false;} public static boolean isActiveSceneTask(int t,int d){return false;} }''',
     'PresentationTest.java': '''package top.zainzh.rearscreen;import android.content.Context;public class PresentationTest {
  static void eq(Context c,String pkg,Integer rotation,boolean full){RearPresentationPreferences.Selection p=RearPresentationPreferences.read(c,pkg);

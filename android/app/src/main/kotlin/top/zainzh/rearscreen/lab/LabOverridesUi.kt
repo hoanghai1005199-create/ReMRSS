@@ -536,7 +536,7 @@ private fun TouchDeviceOverrideDialog(
                         val trimmed = draft.trim()
                         if (trimmed.isEmpty()) {
                             onSave(null)
-                        } else if (trimmed.startsWith("/dev/input/")) {
+                        } else if (trimmed.matches(Regex("/dev/input/event\\d+"))) {
                             onSave(trimmed)
                         } else {
                             invalid = true
@@ -575,7 +575,7 @@ private fun TouchDeviceOverrideDialog(
             )
             if (invalid) {
                 Text(
-                    text = "设备节点路径必须以 /dev/input/ 开头。",
+                    text = "设备节点路径必须符合 /dev/input/event<数字> 格式。",
                     fontSize = 13.sp,
                     color = AppPalette.destructive(),
                 )

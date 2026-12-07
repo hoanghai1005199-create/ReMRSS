@@ -92,6 +92,8 @@ internal data class LabWorkbenchUiState(
     val overrides: LabCompatibilityOverrides = LabCompatibilityOverrides(),
     val activeOverridesCount: Int = 0,
     val showingOverridesPanel: Boolean = false,
+    val discoveredDisplayCandidates: List<Int> = emptyList(),
+    val discoveredTouchCandidates: List<String> = emptyList(),
 )
 
 internal data class LabWorkbenchStrings(
@@ -165,6 +167,7 @@ internal interface LabWorkbenchActions {
     fun dismissPostExportRestore() {}
     fun startSessionCapture() {}
     fun stopSessionCapture() {}
+    fun attachSessionScreenshot() {}
     fun openOverridesPanel() {}
     fun closeOverridesPanel() {}
     fun updateOverrides(overrides: LabCompatibilityOverrides) {}
@@ -294,6 +297,7 @@ internal class LabWorkbenchHost(
 
     fun close() {
         mainHandler.removeCallbacks(sessionTicker)
+        activeSessionEngine?.cancel()
         sessionNotification?.hide()
         sessionNotification = null
         activeSessionEngine = null
@@ -370,7 +374,11 @@ internal class LabWorkbenchHost(
         val draft = uiState.draft ?: return null
         val selected = uiState.selectedPaths
         val tempFile = File(activity.cacheDir, buildBundleFileName(draft))
-        packager.writeZip(draft, selected, tempFile)
+        val latestIsolation = runCatching {
+            isolationController.refresh()
+            isolationController.currentState()
+        }.getOrDefault(draft.releaseIsolation)
+        packager.writeZip(draft, selected, tempFile, releaseIsolationOverride = latestIsolation)
         val stored = repository.store(tempFile, tempFile.name)
         tempFile.delete()
         lastExportedBundlePath = stored.file.absolutePath
@@ -607,6 +615,10 @@ internal class LabWorkbenchHost(
                 diagnosticsProvider = ::buildWindowedDiagnosticsSlice,
                 releaseIsolationProvider = isolationController,
                 activeOverridesProvider = StoredLabActiveOverridesProvider(overrideStore),
+                completionExecutor = { runnable -> executor.execute(runnable) },
+                onAutoStopped = { completed ->
+                    activity.runOnUiThread { finishSessionCapture(completed) }
+                },
             )
             val notification = LabSessionCaptureNotification(
                 context = activity,
@@ -655,6 +667,65 @@ internal class LabWorkbenchHost(
                 overrides = overrideStore.current(),
                 activeOverridesCount = overrideStore.activeOverrides().size,
             )
+            executor.execute {
+                val compatRaw = runCatching { bridge.getCompatibilityDiagnosticsRaw() }.getOrNull()
+                val dumpsysDisplay = runCatching { bridge.runShellReadOnly("dumpsys display") }.getOrNull()
+                val getevent = runCatching { bridge.runShellReadOnly("getevent -pl") }.getOrNull()
+                val displays = (LabCompatibilityOverrides.parseDiscoveredDisplayCandidates(compatRaw) +
+                    LabCompatibilityOverrides.parseDiscoveredDisplayCandidates(dumpsysDisplay)).distinct().sorted()
+                val touches = (LabCompatibilityOverrides.parseDiscoveredTouchCandidates(compatRaw) +
+                    LabCompatibilityOverrides.parseDiscoveredTouchCandidates(getevent)).distinct().sorted()
+                activity.runOnUiThread {
+                    uiState = uiState.copy(
+                        discoveredDisplayCandidates = displays,
+                        discoveredTouchCandidates = touches,
+                    )
+                }
+            }
+        }
+
+        override fun attachSessionScreenshot() {
+            val engine = activeSessionEngine ?: return
+            executor.execute {
+                val png = TaskServiceManager.captureRearScreenshotPngForLab()
+                if (png == null || png.isEmpty()) {
+                    recordLabFailure(
+                        FailureDiagnostics.Stage.CAPTURE,
+                        FailureDiagnostics.Reason.CAPTURE_FAILED,
+                        FailureDiagnostics.Feature.SCREENSHOT,
+                    )
+                    activity.runOnUiThread {
+                        uiState = uiState.copy(errorNotice = "未能采集当前背屏截图（需已连接 Shizuku/Root 且背屏可截屏）")
+                    }
+                    return@execute
+                }
+                val fileName = "rear_shot_${clock()}.png"
+                runCatching { engine.attachScreenshot(fileName, png) }
+                    .onSuccess { updated ->
+                        activity.runOnUiThread {
+                            when (updated) {
+                                is LabSessionCaptureState.RECORDING ->
+                                    uiState = uiState.copy(
+                                        sessionCaptureState = updated,
+                                        statusNotice = "已附加可选截图（预览页默认不勾选）",
+                                        errorNotice = null,
+                                    )
+                                is LabSessionCaptureState.COMPLETED -> finishSessionCapture(updated)
+                                LabSessionCaptureState.IDLE -> Unit
+                            }
+                        }
+                    }
+                    .onFailure { error ->
+                        recordLabFailure(
+                            FailureDiagnostics.Stage.CAPTURE,
+                            FailureDiagnostics.Reason.CAPTURE_FAILED,
+                            FailureDiagnostics.Feature.SCREENSHOT,
+                        )
+                        activity.runOnUiThread {
+                            uiState = uiState.copy(errorNotice = error.message ?: error.javaClass.simpleName)
+                        }
+                    }
+            }
         }
 
         override fun closeOverridesPanel() {
@@ -711,6 +782,8 @@ internal fun LabWorkbenchScreen(
         LabOverridesScreen(
             overrides = state.overrides,
             activeCount = state.activeOverridesCount,
+            discoveredDisplayCandidates = state.discoveredDisplayCandidates,
+            discoveredTouchCandidates = state.discoveredTouchCandidates,
             onUpdate = actions::updateOverrides,
             onResetAll = actions::resetAllOverrides,
             onBack = actions::closeOverridesPanel,
@@ -934,6 +1007,7 @@ internal fun LabWorkbenchScreen(
                             sessionState = state.sessionCaptureState,
                             onStartCapture = actions::startSessionCapture,
                             onStopCapture = actions::stopSessionCapture,
+                            onAttachScreenshot = actions::attachSessionScreenshot,
                         )
                     }
                 }

@@ -17,13 +17,15 @@ object LabRedactor {
     private val bareMeid = Regex("(?<![A-Fa-f0-9])[A-Fa-f0-9]{14}(?![A-Fa-f0-9])")
 
     private val rules = listOf(
-        Rule("authorization", Regex("(?i)\\b(?:authorization\\s*[\\\"']?\\s*[:=]\\s*[\\\"']?(?:bearer\\s+)?|bearer\\s+)[^\\s,;}\\\"']+")) { "[REDACTED_TOKEN]" },
+        Rule("authorization", Regex("(?i)(\\b(?:authorization\\s*[\\\"']?\\s*[:=]\\s*[\\\"']?(?:bearer\\s+)?|bearer\\s+))[^\\s,;}\\\"']+")) {
+            it.groupValues[1] + "[REDACTED_TOKEN]"
+        },
         Rule("cookie", Regex("(?i)\\b(?:set-cookie|cookie)\\s*[:=]\\s*[^\\r\\n]+")) { "[REDACTED_COOKIE]" },
         Rule("credential_field", Regex("(?i)(\\b(?:access_token|refresh_token|token|password|passwd)\\s*[\\\"']?\\s*[:=]\\s*[\\\"']?)([^\\s,;}\\\"']+)([\\\"']?)")) {
             it.groupValues[1] + "[REDACTED_CREDENTIAL]" + it.groupValues[3]
         },
         Rule("email", Regex("\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", RegexOption.IGNORE_CASE)) { "[REDACTED_EMAIL]" },
-        Rule("phone", Regex("(?<!\\w)(?:\\+\\d{1,3}[ -]?)?(?:\\d[ -]?){9,14}\\d(?!\\w)")) { "[REDACTED_PHONE]" },
+        Rule("phone", Regex("(?<!\\w)(?!\\d{13}(?!\\d))(?:\\+\\d{1,3}[ -]?)?(?:\\d[ -]?){9,14}\\d(?!\\w)")) { "[REDACTED_PHONE]" },
         Rule("imei_meid", Regex("(?i)\\b(?:imei|meid)\\s*[:=]?\\s*[0-9a-f-]{14,18}\\b")) { "[REDACTED_DEVICE_ID]" },
         Rule("raw_serial_property", Regex("(?i)\\b(?:ro\\.(?:boot\\.)?serialno|ro\\.ril\\.oem\\.sno|(?:device)?serial(?:number)?)\\s*[:=]\\s*[^\\s,;}]+")) { "[REDACTED_SERIAL]" },
         Rule("android_id", Regex("(?i)\\b(?:android_id|ssa_id)\\s*[:=]\\s*[^\\s,;}]+")) { "[REDACTED_DEVICE_ID]" },
