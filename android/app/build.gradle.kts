@@ -139,6 +139,7 @@ android {
             manifestPlaceholders["mrssScheme"] = "mrss-compat"
             buildConfigField("String", "URI_SCHEME", "\"mrss-compat\"")
             buildConfigField("boolean", "LAB_DIAGNOSTICS", "true")
+            buildConfigField("boolean", "INPUT_PROXY_PROTOTYPE", "true")
             proguardFiles("proguard-lab-rules.pro")
         }
     }

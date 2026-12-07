@@ -46,8 +46,15 @@ final class RearInputDevices {
                 main.getClass().getField("logicalWidth").getInt(main), main.getClass().getField("logicalHeight").getInt(main));
     }
     static RearInputPolicy.Device require() throws Exception {
+        return require(null);
+    }
+    static RearInputPolicy.Device require(String forcedPath) throws Exception {
         List<RearInputPolicy.Device> devices = read();
-        RearInputPolicy.Device chosen = choose(devices);
+        RearInputPolicy.Device chosen = null;
+        if (BuildConfig.LAB_DIAGNOSTICS && forcedPath != null) for (RearInputPolicy.Device candidate : devices) {
+            if (forcedPath.equals(candidate.path) && candidate.valid()) { chosen = candidate; break; }
+        }
+        if (chosen == null) chosen = choose(devices);
         if (chosen == null) throw new IOException("REAR_INPUT_UNRESOLVED: missing or ambiguous rear touchscreen; candidates=" + devices.size());
         CompatibilityDiagnostics.record("input_selected", "path=" + chosen.path + " name=" + chosen.name + " association=" + chosen.associatedDisplay);
         return chosen;

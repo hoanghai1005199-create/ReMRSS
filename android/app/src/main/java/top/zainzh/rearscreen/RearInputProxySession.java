@@ -6,12 +6,20 @@ import android.util.Log;
 import org.json.JSONObject;
 import java.io.File;
 import java.util.concurrent.*;
+import top.zainzh.rearscreen.lab.InputRouting;
+import top.zainzh.rearscreen.lab.LabCompatibilityOverrides;
+import top.zainzh.rearscreen.lab.LabCompatibilityOverridesRuntime;
 
 /** App-side lease owner. Each cast gets a distinct binder and session ID. */
 public final class RearInputProxySession implements AutoCloseable {
     public static final String PREFS = "input_proxy_prototype";
     public static boolean enabled(Context context) {
-        return BuildConfig.INPUT_PROXY_PROTOTYPE && context.getSharedPreferences(PREFS, 0).getBoolean("enabled", false);
+        boolean automatic = BuildConfig.INPUT_PROXY_PROTOTYPE && context.getSharedPreferences(PREFS, 0).getBoolean("enabled", false);
+        if (BuildConfig.LAB_DIAGNOSTICS) {
+            return LabCompatibilityOverrides.resolveInputRouting(LabCompatibilityOverridesRuntime.current(context),
+                    automatic ? InputRouting.INPUT_PROXY : InputRouting.DIRECT_TOUCH) == InputRouting.INPUT_PROXY;
+        }
+        return automatic;
     }
     public static void setEnabled(Context context, boolean enabled) {
         context.getSharedPreferences(PREFS, 0).edit().putBoolean("enabled", enabled && BuildConfig.INPUT_PROXY_PROTOTYPE).apply();
@@ -25,6 +33,8 @@ public final class RearInputProxySession implements AutoCloseable {
     public RearInputProxySession(Context context, ITaskService service, int task) {
         this.service = service;
         String path = new File(context.getApplicationInfo().nativeLibraryDir, RearInputProxy.READER_LIBRARY).getPath();
+        String forcedTouchDevicePath = BuildConfig.LAB_DIAGNOSTICS
+                ? LabCompatibilityOverridesRuntime.current(context).getForcedTouchDevicePath() : null;
         worker.execute(() -> {
             try {
                 if (closed) return;
@@ -32,7 +42,7 @@ public final class RearInputProxySession implements AutoCloseable {
                 while (!closed && !service.isTaskOnDisplay(task, RearDisplay.requireId()) && android.os.SystemClock.uptimeMillis() < deadline)
                     Thread.sleep(100);
                 if (closed) return;
-                id = new JSONObject(service.startRearInputProxy(path, task, owner)).getString("id");
+                id = new JSONObject(service.startRearInputProxyWithDevice(path, task, owner, forcedTouchDevicePath)).getString("id");
                 if (closed) service.stopRearInputProxy(id);
             } catch (Exception e) { Log.e("RearInputProxy", "start_failed", e); close(); }
         });

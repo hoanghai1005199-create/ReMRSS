@@ -449,6 +449,18 @@ public class TaskService extends ITaskService.Stub {
         try { return inputProxy.start(path, task, owner); }
         catch (Exception e) { throw new IllegalStateException("Rear input proxy: " + e, e); }
     }
+    @Override public String startRearInputProxyWithDevice(String path, int task, android.os.IBinder owner, String forcedTouchDevicePath) {
+        if (!BuildConfig.DEBUG && !BuildConfig.LAB_DIAGNOSTICS)
+            throw new SecurityException("Direct input probe is not enabled for this build");
+        if (BuildConfig.LAB_DIAGNOSTICS) {
+            if (!BuildConfig.INPUT_PROXY_PROTOTYPE) throw new SecurityException("Lab input proxy is not packaged");
+        } else {
+            if (!BuildConfig.INPUT_PROXY_PROTOTYPE) throw new SecurityException("Direct input probe is debug-only");
+            forcedTouchDevicePath = null;
+        }
+        try { return inputProxy.startLab(path, task, owner, forcedTouchDevicePath); }
+        catch (Exception e) { throw new IllegalStateException("Rear input proxy: " + e, e); }
+    }
     @Override public String getRearInputProxyStatus() { return inputProxy.status(); }
     @Override public boolean renewRearInputProxyLease(String id) { return inputProxy.renew(id); }
     @Override public void stopRearInputProxy(String id) { inputProxy.stop(id); }

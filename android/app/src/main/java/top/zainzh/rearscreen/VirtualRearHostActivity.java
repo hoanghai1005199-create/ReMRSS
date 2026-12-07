@@ -14,6 +14,8 @@ import top.zainzh.rearscreen.platform.CastOccupantIdentity;
 import top.zainzh.rearscreen.platform.LegacyDisplayOccupancy;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import top.zainzh.rearscreen.lab.LabCompatibilityOverrides;
+import top.zainzh.rearscreen.lab.LabCompatibilityOverridesRuntime;
 
 /** Hosts the rear output Surface and controls the owned virtual casting session. */
 @androidx.annotation.RequiresApi(33)
@@ -740,7 +742,8 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
                             ? connected.getRearCastRenderPlan(task, component, dpi, false, false)
                             : connected.getRearNotificationRenderPlan(notice.packageName, dpi, false, false));
                     String pkg = plan.getString("package");
-                    boolean compatibility = RearDensityPreferences.enabled(VirtualRearHostActivity.this, pkg);
+                    boolean compatibility = labDensityCompatibility(
+                            RearDensityPreferences.enabled(VirtualRearHostActivity.this, pkg));
                     int layoutDpi = RearCastCompatibility.layoutDensity(compatibility, dpi,
                             RearDensityPreferences.layoutDensity(VirtualRearHostActivity.this, pkg),
                             getIntent().getBooleanExtra("explicitDpi", false));
@@ -839,7 +842,8 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
                         requestedDensity, false, requestedFull));
                 String pkg = plan.optString("package", candidatePackage);
                 candidatePackage = pkg;
-                candidateCompatibility = RearDensityPreferences.enabled(VirtualRearHostActivity.this, pkg);
+                candidateCompatibility = labDensityCompatibility(
+                        RearDensityPreferences.enabled(VirtualRearHostActivity.this, pkg));
                 candidateDensity = RearCastCompatibility.layoutDensity(candidateCompatibility, requestedDensity,
                         RearDensityPreferences.layoutDensity(VirtualRearHostActivity.this, pkg), explicitDpi);
                 RearPresentationPreferences.Selection presentation = RearPresentationPreferences.read(
@@ -2189,7 +2193,7 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
                 if (!candidateRequestCurrent() || !sameServiceBinder(service, backend))
                     throw new IllegalStateException("notification_replacement_stale");
                 int dpi = VirtualCastRequest.DEFAULT_DENSITY_DPI;
-                boolean compatibility = RearDensityPreferences.enabled(this, request.packageName);
+                boolean compatibility = labDensityCompatibility(RearDensityPreferences.enabled(this, request.packageName));
                 int layoutDpi = RearCastCompatibility.layoutDensity(compatibility, dpi,
                         RearDensityPreferences.layoutDensity(this, request.packageName), false);
                 RearPresentationPreferences.Selection presentation = RearPresentationPreferences.read(this, request.packageName);
@@ -2213,6 +2217,13 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
 
     private void showCapsuleFeedback(int label) {
         android.widget.Toast.makeText(this, label, android.widget.Toast.LENGTH_SHORT).show();
+    }
+    private boolean labDensityCompatibility(boolean automatic) {
+        if (BuildConfig.LAB_DIAGNOSTICS) {
+            return LabCompatibilityOverrides.resolveDensityCompat(
+                    LabCompatibilityOverridesRuntime.current(this), automatic);
+        }
+        return automatic;
     }
     @Override protected void onStart() {
         super.onStart();

@@ -11,6 +11,17 @@ class LabDeviceProbeEngine(
     private val activeOverridesProvider: LabActiveOverridesProvider = DefaultLabActiveOverridesProvider,
     private val failureDiagnostics: () -> String? = { null }
 ) {
+    constructor(
+        bridge: LabPrivilegedBridge,
+        clock: () -> Long,
+        context: android.content.Context,
+        releaseIsolationProvider: LabReleaseIsolationProvider = DefaultLabReleaseIsolationProvider,
+        failureDiagnostics: () -> String? = { null }
+    ) : this(
+        bridge, clock, AndroidLabProbeMetadataProvider(context), releaseIsolationProvider,
+        StoredLabActiveOverridesProvider(LabOverrideStore(context)), failureDiagnostics
+    )
+
     fun capture(): LabBundleDraft {
         val started = clock()
         val gaps = mutableListOf<LabKnownGap>()

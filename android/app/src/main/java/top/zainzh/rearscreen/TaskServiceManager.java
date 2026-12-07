@@ -19,6 +19,9 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import org.json.JSONObject;
 import top.zainzh.rearscreen.platform.RearCapabilityCore;
+import top.zainzh.rearscreen.lab.LabCompatibilityOverrides;
+import top.zainzh.rearscreen.lab.LabCompatibilityOverridesRuntime;
+import top.zainzh.rearscreen.lab.PrivilegeBackendChoice;
 
 import rikka.shizuku.Shizuku;
 
@@ -65,7 +68,7 @@ public final class TaskServiceManager {
     private synchronized void initialize(Context supplied) {
         if (context != null) return;
         context = supplied.getApplicationContext();
-        mode = PrivilegeMode.read(context);
+        mode = preferredMode(context);
         component = new ComponentName(context.getPackageName(), TaskService.class.getName());
         backend = createBackend();
         Shizuku.addBinderReceivedListenerSticky(() -> onMain(() -> { if (mode == PrivilegeMode.SHIZUKU) connect(); }));
@@ -75,6 +78,28 @@ public final class TaskServiceManager {
 
     private PrivilegeBackend createBackend() {
         return mode == PrivilegeMode.ROOT ? new RootBackend(context) : new ShizukuBackend(context.getPackageName());
+    }
+
+    private PrivilegeMode preferredMode(Context context) {
+        PrivilegeMode automatic = PrivilegeMode.read(context);
+        if (BuildConfig.LAB_DIAGNOSTICS) {
+            boolean shizukuAvailable = new ShizukuBackend(context.getPackageName()).availability() == PrivilegeBackend.State.READY;
+            boolean rootAvailable = new RootBackend(context).availability() == PrivilegeBackend.State.READY;
+            PrivilegeBackendChoice resolved = LabCompatibilityOverrides.resolvePrivilegeBackend(
+                    LabCompatibilityOverridesRuntime.current(context),
+                    automatic == PrivilegeMode.ROOT ? PrivilegeBackendChoice.ROOT : PrivilegeBackendChoice.SHIZUKU,
+                    shizukuAvailable, rootAvailable);
+            return resolved == PrivilegeBackendChoice.ROOT ? PrivilegeMode.ROOT : PrivilegeMode.SHIZUKU;
+        }
+        return automatic;
+    }
+
+    private long bindTimeoutMs() {
+        if (BuildConfig.LAB_DIAGNOSTICS && context != null) {
+            return LabCompatibilityOverrides.resolveVerificationTimeout(
+                    LabCompatibilityOverridesRuntime.current(context), BIND_TIMEOUT_MS);
+        }
+        return BIND_TIMEOUT_MS;
     }
 
     public static boolean isRoot(Context context) { return PrivilegeMode.read(context) == PrivilegeMode.ROOT; }
@@ -411,7 +436,7 @@ public final class TaskServiceManager {
                 }
             };
             Log.i(TAG, "bind_start generation=" + attempt + " owners=" + consumers.size());
-            handler.postDelayed(bindTimeout, BIND_TIMEOUT_MS);
+            handler.postDelayed(bindTimeout, bindTimeoutMs());
             backend.bind(remoteConnection);
         } catch (Exception e) {
             Log.e(TAG, "bind_failed", e);
