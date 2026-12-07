@@ -52,6 +52,7 @@ public class MainActivity extends androidx.activity.ComponentActivity {
     private SettingsController nativeUi;
     ReleaseUpdateChecker createUpdateChecker() { return new ReleaseUpdateChecker(getApplicationContext()); }
     boolean automaticUpdateChecksEnabled() {
+        if (!LabBuildPolicy.areReleaseUpdatesAllowed()) return false;
         if (!BuildConfig.DEBUG) return true;
         try {
             for (android.content.pm.InstrumentationInfo info : getPackageManager().queryInstrumentation(getPackageName(), 0)) {
@@ -63,7 +64,9 @@ public class MainActivity extends androidx.activity.ComponentActivity {
     UpdateDownloadTask createUpdateTask(UpdatePackage update) { return new UpdateDownloadTask(getApplicationContext(), update); }
     boolean canInstallUpdates() { return getPackageManager().canRequestPackageInstalls(); }
     protected boolean hasWallpaperEditor() { return AiRearWallpaperSupport.launcherSupported(); }
-    void checkForUpdates() { if (nativeUi != null) nativeUi.checkForUpdates(); }
+    void checkForUpdates() {
+        if (LabBuildPolicy.areReleaseUpdatesAllowed() && nativeUi != null) nativeUi.checkForUpdates();
+    }
     private final java.util.concurrent.ExecutorService commandExecutor =
             java.util.concurrent.Executors.newSingleThreadExecutor();
 
@@ -115,6 +118,9 @@ public class MainActivity extends androidx.activity.ComponentActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (BuildConfig.LAB_DIAGNOSTICS) {
+            top.zainzh.rearscreen.lab.LabDiagnosticsEntry.initialize(this);
+        }
         refreshCoreNotificationChannelLabels();
         nativeUi = new SettingsController(this, savedInstanceState, automaticUpdateChecksEnabled());
         setContentView(nativeUi.getView());

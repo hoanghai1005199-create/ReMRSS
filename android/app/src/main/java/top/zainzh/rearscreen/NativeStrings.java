@@ -4,6 +4,10 @@ import android.content.Context;
 
 final class NativeStrings {
     static String get(Context context, String key) {
+        if (key.startsWith("lab_")) {
+            int labResource = context.getResources().getIdentifier(key, "string", context.getPackageName());
+            if (labResource != 0) return context.getString(labResource);
+        }
         int id;
         switch (key) {
             case "check_updates": id = R.string.ui_check_updates; break;

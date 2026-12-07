@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application
+        android:icon="@mipmap/ic_launcher_compat"
+        tools:replace="android:icon">
+        <meta-data
+            android:name="top.zainzh.rearscreen.LAB_DIAGNOSTICS"
+            android:value="true" />
+    </application>
+</manifest>

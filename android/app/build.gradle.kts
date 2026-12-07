@@ -16,6 +16,8 @@ val versionProperties = Properties().apply {
     rootProject.file("../version.properties").inputStream().use { load(it) }
 }
 val inputProxyPrototype = providers.gradleProperty("mrssInputProxy").map(String::toBoolean).orElse(false)
+val labDiagnosticsForDebug = providers.gradleProperty("mrssLabDiagnostics").map(String::toBoolean).orElse(false)
+val allowUnsignedVerification = providers.gradleProperty("mrssAllowUnsignedVerification").map(String::toBoolean).orElse(false)
 
 android {
     namespace = "top.zainzh.rearscreen"
@@ -45,6 +47,7 @@ android {
         manifestPlaceholders["mrssScheme"] = "mrss"
         manifestPlaceholders["recordTileLabel"] = "@string/tile_record_label"
         buildConfigField("String", "URI_SCHEME", "\"mrss\"")
+        buildConfigField("boolean", "LAB_DIAGNOSTICS", "false")
         buildConfigField("String", "SOURCE_TAG", "\"v${versionName}\"")
     }
     
@@ -80,6 +83,7 @@ android {
 
     buildTypes {
         debug {
+            buildConfigField("boolean", "LAB_DIAGNOSTICS", labDiagnosticsForDebug.get().toString())
             val rootValidation = providers.gradleProperty("mrssRootValidation").orNull == "true"
             val uxPhoneValidation = providers.gradleProperty("mrssUxPhoneValidation").orNull == "true"
             require(!(rootValidation && uxPhoneValidation)) { "Choose one isolated debug package" }
@@ -112,6 +116,7 @@ android {
             buildConfigField("boolean", "INPUT_PROXY_PROTOTYPE", inputProxyPrototype.get().toString())
         }
         release {
+            buildConfigField("boolean", "LAB_DIAGNOSTICS", "false")
             buildConfigField("boolean", "INPUT_PROXY_PROTOTYPE", "false")
             signingConfig = if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")
@@ -133,7 +138,14 @@ android {
             manifestPlaceholders["appLabel"] = "@string/app_name_compatibility"
             manifestPlaceholders["mrssScheme"] = "mrss-compat"
             buildConfigField("String", "URI_SCHEME", "\"mrss-compat\"")
+            buildConfigField("boolean", "LAB_DIAGNOSTICS", "true")
+            proguardFiles("proguard-lab-rules.pro")
         }
+    }
+
+    if (labDiagnosticsForDebug.get()) {
+        // Let the debug LAB_DIAGNOSTICS opt-in run the same resource-backed behavior as compatibility.
+        sourceSets.getByName("debug").res.srcDir("src/compatibility/res")
     }
 
 }
@@ -206,7 +218,9 @@ val validateReleaseSigning = tasks.register("validateReleaseSigning") {
 }
 
 tasks.matching { it.name == "preReleaseBuild" || it.name == "preCompatibilityBuild" }.configureEach {
-    dependsOn(validateReleaseSigning)
+    if (!(allowUnsignedVerification.get() && !keystorePropertiesFile.exists())) {
+        dependsOn(validateReleaseSigning)
+    }
 }
 
 dependencies {
