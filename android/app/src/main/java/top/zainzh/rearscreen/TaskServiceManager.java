@@ -165,6 +165,21 @@ public final class TaskServiceManager {
         }
     }
 
+    /** Execute only the two reversible formal-release package state changes used by lab isolation. */
+    public static boolean setFormalReleaseEnabledForLab(boolean enabled) {
+        String command = enabled
+                ? "pm enable top.zainzh.rearscreen"
+                : "pm disable-user --user 0 top.zainzh.rearscreen";
+        ITaskService service = peekConnectedService();
+        if (service == null) return false;
+        try {
+            boolean succeeded = service.executeShellCommand(command);
+            return succeeded && isConnectedServiceCurrent(service);
+        } catch (RemoteException unavailable) {
+            return false;
+        }
+    }
+
     private static ITaskService peekConnectedService() {
         IBinder connected = INSTANCE.binder;
         if (connected == null) return null;
