@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:remrss:lab-bundle:manifest:v1",
+  "title": "ReMRSS Lab Bundle Manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "captureSource", "captureMode", "timeWindow", "app", "device", "releaseIsolation", "activeOverrides", "files", "redaction", "truncation", "knownGaps", "correlatedOperationIds"],
+  "allOf": [
+    {
+      "if": {"properties": {"captureSource": {"const": "L2_LAB_APK"}}, "required": ["captureSource"]},
+      "then": {"properties": {"captureMode": {"enum": ["DEVICE_PROBE", "SESSION_CAPTURE"]}}}
+    }
+  ],
+  "properties": {
+    "schemaVersion": {"type": "integer", "const": 1},
+    "captureSource": {"enum": ["L2_LAB_APK", "L3_ADB_TOOL"]},
+    "captureMode": {"enum": ["DEVICE_PROBE", "SESSION_CAPTURE", "CRASH_AND_PRIVILEGE"]},
+    "timeWindow": {
+      "type": "object", "additionalProperties": false,
+      "required": ["startedAtUtc", "endedAtUtc", "durationMs", "autoStopped", "stopReason"],
+      "properties": {
+        "startedAtUtc": {"type": "string", "format": "date-time"},
+        "endedAtUtc": {"type": "string", "format": "date-time"},
+        "durationMs": {"type": "integer", "minimum": 0},
+        "autoStopped": {"type": "boolean"},
+        "stopReason": {"type": "string", "minLength": 1}
+      }
+    },
+    "app": {
+      "type": "object", "additionalProperties": false,
+      "required": ["packageName", "versionName", "versionCode", "buildType", "uriScheme"],
+      "properties": {
+        "packageName": {"type": "string", "minLength": 1},
+        "versionName": {"type": "string", "minLength": 1},
+        "versionCode": {"type": "integer", "minimum": 0},
+        "buildType": {"type": "string", "minLength": 1},
+        "uriScheme": {"type": "string", "minLength": 1}
+      }
+    },
+    "device": {
+      "type": "object", "additionalProperties": false,
+      "required": ["manufacturer", "brand", "model", "device", "marketName", "sdkInt", "release", "miuiVersion", "buildDisplay", "fingerprintHash"],
+      "properties": {
+        "manufacturer": {"type": "string"}, "brand": {"type": "string"},
+        "model": {"type": "string"}, "device": {"type": "string"},
+        "marketName": {"type": "string"}, "sdkInt": {"type": "integer", "minimum": 0},
+        "release": {"type": "string"}, "miuiVersion": {"type": "string"},
+        "buildDisplay": {"type": "string"}, "fingerprintHash": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"}
+      }
+    },
+    "releaseIsolation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["formalPackageName", "installed", "isolated", "wasEnabledBefore", "restoredAfterCapture", "mode"],
+      "properties": {
+        "formalPackageName": {"const": "top.zainzh.rearscreen"},
+        "installed": {"type": "boolean"}, "isolated": {"type": "boolean"},
+        "wasEnabledBefore": {"type": ["boolean", "null"]},
+        "restoredAfterCapture": {"type": ["boolean", "null"]},
+        "mode": {"enum": ["NONE", "PM_DISABLE_USER", "CONFLICT_WARN_ONLY"]}
+      }
+    },
+    "activeOverrides": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false, "required": ["domain", "key", "value"],
+        "properties": {"domain": {"type": "string", "minLength": 1}, "key": {"type": "string", "minLength": 1}, "value": {}}
+      }
+    },
+    "files": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["path", "sizeBytes", "sha256", "category", "redacted", "optionalIncluded"],
+        "properties": {
+          "path": {"type": "string", "minLength": 1, "pattern": "^(snapshots|logs|diagnostics|attachments)/(?!\\.\\.?(?:/|$))[^/\\\\]+(?:/(?!\\.\\.?(?:/|$))[^/\\\\]+)*$"}, "sizeBytes": {"type": "integer", "minimum": 0},
+          "sha256": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
+          "category": {"enum": ["snapshot", "log", "diagnostics", "attachment"]},
+          "redacted": {"type": "boolean"}, "optionalIncluded": {"type": "boolean"}
+        }
+      }
+    },
+    "redaction": {
+      "type": "object", "additionalProperties": false,
+      "required": ["policyVersion", "appliedRules", "redactedCounts"],
+      "properties": {
+        "policyVersion": {"type": "integer", "const": 1},
+        "appliedRules": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "redactedCounts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}}
+      }
+    },
+    "truncation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["truncated", "limitBytes", "actualBytes", "droppedItems"],
+      "properties": {
+        "truncated": {"type": "boolean"}, "limitBytes": {"type": "integer", "minimum": 0},
+        "actualBytes": {"type": "integer", "minimum": 0}, "droppedItems": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "knownGaps": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false, "required": ["probe", "reason", "detail"],
+        "properties": {"probe": {"type": "string", "minLength": 1}, "reason": {"type": "string", "minLength": 1}, "detail": {"type": "string", "minLength": 1}}
+      }
+    },
+    "correlatedOperationIds": {"type": "array", "items": {"type": "string", "minLength": 1}}
+  }
+}
