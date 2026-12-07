@@ -79,6 +79,9 @@ internal data class LabWorkbenchUiState(
     val statusNotice: String? = null,
     val errorNotice: String? = null,
     val pendingDeleteBundle: LabStoredBundle? = null,
+    val isolationSnapshot: LabReleaseIsolationSnapshot? = null,
+    val showIsolationConfirmDialog: Boolean = false,
+    val showPostExportRestoreDialog: Boolean = false,
 )
 
 internal data class LabWorkbenchStrings(
@@ -145,6 +148,11 @@ internal interface LabWorkbenchActions {
     fun requestDeleteBundle(bundle: LabStoredBundle)
     fun confirmDeleteBundle()
     fun cancelDeleteBundle()
+    fun requestEnableIsolation() {}
+    fun confirmEnableIsolation() {}
+    fun dismissIsolationConfirm() {}
+    fun restoreFormalRelease() {}
+    fun dismissPostExportRestore() {}
 }
 
 /**
@@ -161,6 +169,7 @@ internal class LabWorkbenchHost(
         AndroidDownloadsSink(activity),
     ),
     private val packager: LabBundlePackager = LabBundlePackager(),
+    private val isolationController: LabReleaseIsolationController = LabReleaseIsolationController(activity),
     private val clock: () -> Long = System::currentTimeMillis,
     private val clipboardWriter: (String, String) -> Unit = { label, text ->
         val manager = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -186,6 +195,7 @@ internal class LabWorkbenchHost(
                 LabDownloadResult(name, readable)
             },
             statusNotice = savedState?.getString("lab_status_notice"),
+            isolationSnapshot = runCatching { isolationController.refresh() }.getOrNull(),
         ),
     )
         private set
@@ -194,7 +204,20 @@ internal class LabWorkbenchHost(
         uiState = uiState.copy(
             privilegedConnected = runCatching { bridge.isConnected() }.getOrDefault(false),
             recentBundles = runCatching { repository.listRecent() }.getOrDefault(emptyList()),
+            isolationSnapshot = runCatching { isolationController.refresh() }.getOrNull(),
         )
+    }
+
+    @Composable
+    fun HomeBanner(dark: Boolean) {
+        val snapshot = uiState.isolationSnapshot ?: return
+        if (snapshot.showPersistentRestoreBanner || snapshot.showConflictWarningBanner) {
+            LabIsolationStatusBanner(
+                snapshot = snapshot,
+                dark = dark,
+                onRestore = actions::restoreFormalRelease,
+            )
+        }
     }
 
     fun saveState(bundle: Bundle) {
@@ -271,6 +294,7 @@ internal class LabWorkbenchHost(
                         bridge = bridge,
                         clock = clock,
                         metadataProvider = AndroidLabProbeMetadataProvider(activity),
+                        releaseIsolationProvider = isolationController,
                         failureDiagnostics = {
                             runCatching { FailureDiagnostics.report(activity).toString(2) }.getOrNull()
                         },
@@ -312,7 +336,13 @@ internal class LabWorkbenchHost(
             runCatching {
                 val stored = buildBundleFromPreview() ?: return
                 delivery.share(stored.file)
-                uiState = uiState.copy(statusNotice = stored.fileName, errorNotice = null)
+                val promptRestore = isolationController.onBundleExported()
+                uiState = uiState.copy(
+                    statusNotice = stored.fileName,
+                    errorNotice = null,
+                    isolationSnapshot = runCatching { isolationController.refresh() }.getOrNull(),
+                    showPostExportRestoreDialog = promptRestore,
+                )
             }.onFailure { error ->
                 uiState = uiState.copy(errorNotice = error.message ?: error.javaClass.simpleName)
             }
@@ -322,7 +352,14 @@ internal class LabWorkbenchHost(
             runCatching {
                 val stored = buildBundleFromPreview() ?: return
                 val result = delivery.saveToDownloads(stored.file)
-                uiState = uiState.copy(lastDownloadResult = result, statusNotice = result.readablePath, errorNotice = null)
+                val promptRestore = isolationController.onBundleExported()
+                uiState = uiState.copy(
+                    lastDownloadResult = result,
+                    statusNotice = result.readablePath,
+                    errorNotice = null,
+                    isolationSnapshot = runCatching { isolationController.refresh() }.getOrNull(),
+                    showPostExportRestoreDialog = promptRestore,
+                )
             }.onFailure { error ->
                 uiState = uiState.copy(errorNotice = error.message ?: error.javaClass.simpleName)
             }
@@ -388,6 +425,36 @@ internal class LabWorkbenchHost(
         override fun cancelDeleteBundle() {
             uiState = uiState.copy(pendingDeleteBundle = null)
         }
+
+        override fun requestEnableIsolation() {
+            uiState = uiState.copy(showIsolationConfirmDialog = true)
+        }
+
+        override fun confirmEnableIsolation() {
+            val snapshot = isolationController.enableIsolation(confirmed = true)
+            uiState = uiState.copy(
+                showIsolationConfirmDialog = false,
+                isolationSnapshot = snapshot,
+                errorNotice = snapshot.lastError,
+            )
+        }
+
+        override fun dismissIsolationConfirm() {
+            uiState = uiState.copy(showIsolationConfirmDialog = false)
+        }
+
+        override fun restoreFormalRelease() {
+            val snapshot = isolationController.restoreFormalRelease()
+            uiState = uiState.copy(
+                showPostExportRestoreDialog = false,
+                isolationSnapshot = snapshot,
+                errorNotice = snapshot.lastError,
+            )
+        }
+
+        override fun dismissPostExportRestore() {
+            uiState = uiState.copy(showPostExportRestoreDialog = false)
+        }
     }
 
     @Composable
@@ -437,6 +504,16 @@ internal fun LabWorkbenchScreen(
         ) {
             if (topBannerSlot != null) {
                 item("top_banner") { topBannerSlot() }
+            } else if (state.isolationSnapshot != null &&
+                (state.isolationSnapshot.showPersistentRestoreBanner || state.isolationSnapshot.showConflictWarningBanner)
+            ) {
+                item("isolation_status_banner") {
+                    LabIsolationStatusBanner(
+                        snapshot = state.isolationSnapshot,
+                        dark = dark,
+                        onRestore = actions::restoreFormalRelease,
+                    )
+                }
             }
 
             if (state.lastDownloadResult != null) {
@@ -625,6 +702,16 @@ internal fun LabWorkbenchScreen(
                     item("overrides_slot") { overridesSlot() }
                 }
 
+                if (state.isolationSnapshot != null) {
+                    item("isolation_control_card") {
+                        LabIsolationControlCard(
+                            snapshot = state.isolationSnapshot,
+                            onRequestEnable = actions::requestEnableIsolation,
+                            onRestore = actions::restoreFormalRelease,
+                        )
+                    }
+                }
+
                 item("recent_section") { AppSection(strings.recentTitle) }
                 if (state.recentBundles.isEmpty()) {
                     item("recent_empty") {
@@ -683,6 +770,19 @@ internal fun LabWorkbenchScreen(
             }
         }
     }
+
+    LabIsolationConfirmDialog(
+        show = state.showIsolationConfirmDialog,
+        formalPackageName = state.isolationSnapshot?.formalPackageName ?: FORMAL_PACKAGE_NAME,
+        onConfirm = actions::confirmEnableIsolation,
+        onDismiss = actions::dismissIsolationConfirm,
+    )
+
+    LabPostExportRestoreDialog(
+        show = state.showPostExportRestoreDialog,
+        onRestoreNow = actions::restoreFormalRelease,
+        onKeepIsolated = actions::dismissPostExportRestore,
+    )
 }
 
 @Composable

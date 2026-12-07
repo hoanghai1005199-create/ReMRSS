@@ -497,6 +497,9 @@ class MiuixSettingsUi(
             contentPadding = PaddingValues(20.dp, 22.dp, 20.dp, tailPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item("title") { PageTitle(s("screen_title"), s("screen_subtitle")) }
+            if (BuildConfig.LAB_DIAGNOSTICS) item("lab_isolation_banner") {
+                (labWorkbench as top.zainzh.rearscreen.lab.LabWorkbenchHost).HomeBanner(dark = dark)
+            }
             if (BuildConfig.LAB_DIAGNOSTICS) item("lab_disclaimer") {
                 top.zainzh.rearscreen.lab.LabDisclaimerBanner(
                     dark = dark,
