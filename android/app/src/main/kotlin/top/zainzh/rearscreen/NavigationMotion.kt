@@ -76,7 +76,7 @@ internal class NavigationMotion {
     companion object {
         @JvmStatic
         fun parentRoute(route: Int): Int? = when (route) {
-            in 10..SCREENSHOT_SETTINGS_ROUTE -> 0
+            in 10..SCREENSHOT_SETTINGS_ROUTE, LAB_WORKBENCH_ROUTE -> 0
             DENSITY_SETTINGS_ROUTE -> 10
             WALLPAPER_STUDIO_ROUTE -> 0
             WALLPAPER_SHORTCUTS_ROUTE, WALLPAPER_THEMES_ROUTE, WALLPAPER_WORKS_ROUTE, WALLPAPER_HIDDEN_APPS_ROUTE -> WALLPAPER_STUDIO_ROUTE
@@ -132,6 +132,7 @@ internal const val MOD_WALLPAPER_SHORTCUTS_ROUTE = 63
 internal const val MOD_WALLPAPER_WORKS_ROUTE = 64
 internal const val MOD_PREVIEW_ROUTE = 65
 internal const val MOD_DETAIL_ROUTE = 66
+internal const val LAB_WORKBENCH_ROUTE = 70
 
 internal fun isModManagementRoute(route: Int) = route in MOD_MANAGEMENT_ROUTE..MOD_DETAIL_ROUTE
 internal fun isModWallpaperRoute(route: Int) = route in MOD_WALLPAPER_STUDIO_ROUTE..MOD_WALLPAPER_WORKS_ROUTE

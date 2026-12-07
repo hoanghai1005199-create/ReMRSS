@@ -137,6 +137,11 @@ class MiuixSettingsUi(
     private var insets by mutableStateOf(SafeInsets())
     private val wallpaperMods = WallpaperModNavigation(activity, savedState, { page }, actions::navigate,
         activity::hasWallpaperEditor)
+    private val labWorkbench: Any? = if (BuildConfig.LAB_DIAGNOSTICS) {
+        top.zainzh.rearscreen.lab.LabWorkbenchHost(activity, savedState)
+    } else {
+        null
+    }
 
     fun parentRoute(route: Int): Int? = wallpaperMods.parentRoute(route)
     fun canPreviewBack(): Boolean =
@@ -145,6 +150,9 @@ class MiuixSettingsUi(
         if (automationOpen) {
             automationOpen = false
             return true
+        }
+        if (BuildConfig.LAB_DIAGNOSTICS && page == LAB_WORKBENCH_ROUTE) {
+            if ((labWorkbench as top.zainzh.rearscreen.lab.LabWorkbenchHost).consumeBack()) return true
         }
         return (page == DENSITY_SETTINGS_ROUTE && densitySettings.closeSearch()) || wallpaperMods.consumeOwnedBack()
     }
@@ -210,6 +218,9 @@ class MiuixSettingsUi(
         screenshotSettings.close()
         densitySettings.close()
         wallpaperMods.close()
+        if (BuildConfig.LAB_DIAGNOSTICS) {
+            (labWorkbench as top.zainzh.rearscreen.lab.LabWorkbenchHost).close()
+        }
     }
     fun showPicker(model: AppPickerModel) { picker = model }
     @JvmName("syncSettledPage")
@@ -272,6 +283,9 @@ class MiuixSettingsUi(
         tutorialPermissions.save(bundle)
         screenshotSettings.save(bundle)
         densitySettings.save(bundle)
+        if (BuildConfig.LAB_DIAGNOSTICS) {
+            (labWorkbench as top.zainzh.rearscreen.lab.LabWorkbenchHost).saveState(bundle)
+        }
         notificationDetailsLists.forEach { (route, state) -> bundle.saveList("notification_details_$route", state) }
         bundle.putInt("compose_home_index", listState.firstVisibleItemIndex)
         bundle.putInt("compose_home_offset", listState.firstVisibleItemScrollOffset)
@@ -438,6 +452,9 @@ class MiuixSettingsUi(
                 }
                 PERMISSION_SETTINGS_ROUTE -> permissionChecks.Content({ actions.navigate(3) }, active)
                 TUTORIAL_PERMISSION_ROUTE -> tutorialPermissions.Content({ actions.navigate(TUTORIAL_ROUTE) }, active)
+                LAB_WORKBENCH_ROUTE -> if (BuildConfig.LAB_DIAGNOSTICS) {
+                    (labWorkbench as top.zainzh.rearscreen.lab.LabWorkbenchHost).Content({ actions.navigate(0) }, active)
+                }
             }
         }
     }
@@ -486,6 +503,19 @@ class MiuixSettingsUi(
                     title = s("lab_disclaimer_title"),
                     body = s("lab_disclaimer_body"),
                 )
+            }
+            if (BuildConfig.LAB_DIAGNOSTICS) item("lab_workbench_entry") {
+                AppCard {
+                    AppRow(
+                        title = s("app_name_compatibility"),
+                        summary = s("lab_probe_action"),
+                        modifier = Modifier.testTag("lab_workbench_entry"),
+                        action = {
+                            (labWorkbench as top.zainzh.rearscreen.lab.LabWorkbenchHost).refresh()
+                            actions.navigate(LAB_WORKBENCH_ROUTE)
+                        },
+                    )
+                }
             }
             if (uriConflict) item("uri_conflict") {
                 AppCard { AppRow(s("uri_conflict_title"), s("uri_conflict_help").replace("{0}", BuildConfig.URI_SCHEME + "://"), action = actions::automation) }
