@@ -180,6 +180,21 @@ public final class TaskServiceManager {
         }
     }
 
+    /** Read-only time-windowed logcat snapshot strictly for bounded lab session capture. */
+    public static String readWindowedLogcatForLab(long startedAtMs) {
+        if (!BuildConfig.LAB_DIAGNOSTICS) return null;
+        ITaskService service = peekConnectedService();
+        if (service == null) return null;
+        long epochSeconds = Math.max(0L, startedAtMs / 1000L);
+        String command = "logcat -d -v threadtime -T " + epochSeconds + ".000";
+        try {
+            String result = service.executeShellCommandWithResult(command);
+            return isConnectedServiceCurrent(service) ? result : null;
+        } catch (RemoteException unavailable) {
+            return null;
+        }
+    }
+
     private static ITaskService peekConnectedService() {
         IBinder connected = INSTANCE.binder;
         if (connected == null) return null;

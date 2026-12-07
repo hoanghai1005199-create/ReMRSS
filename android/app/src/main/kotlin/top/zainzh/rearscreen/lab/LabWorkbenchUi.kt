@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -61,6 +63,9 @@ import top.zainzh.rearscreen.AppRow
 import top.zainzh.rearscreen.AppSection
 import top.zainzh.rearscreen.AppSettingsReveal
 import top.zainzh.rearscreen.FailureDiagnostics
+import top.zainzh.rearscreen.TaskServiceManager
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -82,6 +87,7 @@ internal data class LabWorkbenchUiState(
     val isolationSnapshot: LabReleaseIsolationSnapshot? = null,
     val showIsolationConfirmDialog: Boolean = false,
     val showPostExportRestoreDialog: Boolean = false,
+    val sessionCaptureState: LabSessionCaptureState = LabSessionCaptureState.IDLE,
 )
 
 internal data class LabWorkbenchStrings(
@@ -153,6 +159,8 @@ internal interface LabWorkbenchActions {
     fun dismissIsolationConfirm() {}
     fun restoreFormalRelease() {}
     fun dismissPostExportRestore() {}
+    fun startSessionCapture() {}
+    fun stopSessionCapture() {}
 }
 
 /**
@@ -180,6 +188,26 @@ internal class LabWorkbenchHost(
     },
 ) {
     private val executor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activeSessionEngine: LabSessionCaptureEngine? = null
+    private var sessionNotification: LabSessionCaptureNotification? = null
+    private val sessionTicker = object : Runnable {
+        override fun run() {
+            val engine = activeSessionEngine ?: return
+            when (val current = engine.tick()) {
+                is LabSessionCaptureState.RECORDING -> {
+                    uiState = uiState.copy(sessionCaptureState = current)
+                    mainHandler.postDelayed(this, 1_000L)
+                }
+                is LabSessionCaptureState.COMPLETED -> {
+                    finishSessionCapture(current)
+                }
+                LabSessionCaptureState.IDLE -> {
+                    uiState = uiState.copy(sessionCaptureState = LabSessionCaptureState.IDLE)
+                }
+            }
+        }
+    }
     private val listState = LazyListState(
         savedState?.getInt("lab_workbench_scroll_index", 0) ?: 0,
         savedState?.getInt("lab_workbench_scroll_offset", 0) ?: 0,
@@ -244,7 +272,43 @@ internal class LabWorkbenchHost(
     }
 
     fun close() {
+        mainHandler.removeCallbacks(sessionTicker)
+        sessionNotification?.hide()
+        sessionNotification = null
+        activeSessionEngine = null
         executor.shutdownNow()
+    }
+
+    private fun finishSessionCapture(completed: LabSessionCaptureState.COMPLETED) {
+        mainHandler.removeCallbacks(sessionTicker)
+        sessionNotification?.hide()
+        sessionNotification = null
+        activeSessionEngine = null
+        uiState = uiState.copy(sessionCaptureState = LabSessionCaptureState.IDLE)
+        openDraftPreview(completed.draft)
+    }
+
+    private fun buildWindowedDiagnosticsSlice(startedAtMs: Long, endedAtMs: Long): LabSessionDiagnosticsSlice {
+        val full = runCatching { FailureDiagnostics.report(activity, endedAtMs) }.getOrNull()
+            ?: return LabSessionDiagnosticsSlice("{\"records\":[]}", emptyList())
+        val allRecords = full.optJSONArray("records") ?: JSONArray()
+        val windowRecords = JSONArray()
+        val opIds = linkedSetOf<String>()
+        for (index in 0 until allRecords.length()) {
+            val item = allRecords.optJSONObject(index) ?: continue
+            val ts = item.optLong("timestampMs", -1L)
+            if (ts in startedAtMs..endedAtMs) {
+                windowRecords.put(item)
+                val opId = item.optString("operationId")
+                if (opId.isNotBlank()) opIds += opId
+            }
+        }
+        val slice = JSONObject()
+            .put("schemaVersion", full.optInt("schemaVersion", 1))
+            .put("windowStartMs", startedAtMs)
+            .put("windowEndMs", endedAtMs)
+            .put("records", windowRecords)
+        return LabSessionDiagnosticsSlice(slice.toString(2), opIds.toList())
     }
 
     fun openDraftPreview(draft: LabBundleDraft) {
@@ -454,6 +518,60 @@ internal class LabWorkbenchHost(
 
         override fun dismissPostExportRestore() {
             uiState = uiState.copy(showPostExportRestoreDialog = false)
+        }
+
+        override fun startSessionCapture() {
+            if (activeSessionEngine != null) return
+            val source = LabPrivilegedSessionCaptureSource(bridge) { startedAtMs, _ ->
+                TaskServiceManager.readWindowedLogcatForLab(startedAtMs).orEmpty()
+            }
+            val engine = LabSessionCaptureEngine(
+                source = source,
+                clock = clock,
+                timer = AndroidLabSessionTimer(),
+                metadataProvider = AndroidLabProbeMetadataProvider(activity),
+                diagnosticsProvider = ::buildWindowedDiagnosticsSlice,
+                releaseIsolationProvider = isolationController,
+            )
+            val notification = LabSessionCaptureNotification(
+                context = activity,
+                stopCapture = { activity.runOnUiThread { stopSessionCapture() } },
+                clock = clock,
+            )
+            runCatching {
+                val recording = engine.start()
+                activeSessionEngine = engine
+                sessionNotification = notification
+                runCatching { notification.showRecording(recording) }
+                uiState = uiState.copy(sessionCaptureState = recording, errorNotice = null, statusNotice = null)
+                mainHandler.removeCallbacks(sessionTicker)
+                mainHandler.postDelayed(sessionTicker, 1_000L)
+            }.onFailure { error ->
+                notification.hide()
+                uiState = uiState.copy(errorNotice = error.message ?: error.javaClass.simpleName)
+            }
+        }
+
+        override fun stopSessionCapture() {
+            val engine = activeSessionEngine ?: return
+            executor.execute {
+                runCatching { engine.stop("USER_STOP") }
+                    .onSuccess { completed ->
+                        activity.runOnUiThread { finishSessionCapture(completed) }
+                    }
+                    .onFailure { error ->
+                        activity.runOnUiThread {
+                            mainHandler.removeCallbacks(sessionTicker)
+                            sessionNotification?.hide()
+                            sessionNotification = null
+                            activeSessionEngine = null
+                            uiState = uiState.copy(
+                                sessionCaptureState = LabSessionCaptureState.IDLE,
+                                errorNotice = error.message ?: error.javaClass.simpleName,
+                            )
+                        }
+                    }
+            }
         }
     }
 
@@ -696,6 +814,14 @@ internal fun LabWorkbenchScreen(
 
                 if (sessionCaptureSlot != null) {
                     item("session_capture_slot") { sessionCaptureSlot() }
+                } else {
+                    item("session_capture_card") {
+                        LabSessionCaptureCard(
+                            sessionState = state.sessionCaptureState,
+                            onStartCapture = actions::startSessionCapture,
+                            onStopCapture = actions::stopSessionCapture,
+                        )
+                    }
                 }
 
                 if (overridesSlot != null) {
