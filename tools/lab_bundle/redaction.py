@@ -16,11 +16,14 @@ def _field_redaction(marker):
 
 
 _RULES = (
-    ("authorization", re.compile(r"(?i)\b(?:authorization\s*[\"']?\s*[:=]\s*[\"']?(?:bearer\s+)?|bearer\s+)[^\s,;}\"']+"), "[REDACTED_TOKEN]"),
+    ("authorization", re.compile(r"(?i)(\b(?:authorization\s*[\"']?\s*[:=]\s*[\"']?(?:bearer\s+)?|bearer\s+))[^\s,;}\"']+"), r"\1[REDACTED_TOKEN]"),
     ("cookie", re.compile(r"(?i)\b(?:set-cookie|cookie)\s*[:=]\s*[^\r\n]+"), "[REDACTED_COOKIE]"),
     ("credential_field", re.compile(r"(?i)(\b(?:access_token|refresh_token|token|password|passwd)\s*[\"']?\s*[:=]\s*[\"']?)([^\s,;}\"']+)([\"']?)"), r"\1[REDACTED_CREDENTIAL]\3"),
     ("email", re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I), "[REDACTED_EMAIL]"),
-    ("phone", re.compile(r"(?<!\w)(?:\+\d{1,3}[ -]?)?(?:\d[ -]?){9,14}\d(?!\w)"), "[REDACTED_PHONE]"),
+    # A bare 13-digit value is commonly an Android timestamp in JSON. Keep it
+    # intact so redaction cannot turn a numeric timestamp into invalid JSON;
+    # 11-digit phone numbers and formatted international numbers still match.
+    ("phone", re.compile(r"(?<!\w)(?!\d{13}(?!\d))(?:\+\d{1,3}[ -]?)?(?:\d[ -]?){9,14}\d(?!\w)"), "[REDACTED_PHONE]"),
     ("imei_meid", re.compile(r"(?i)\b(?:imei|meid)\s*[:=]?\s*[0-9a-f-]{14,18}\b"), "[REDACTED_DEVICE_ID]"),
     ("raw_serial_property", re.compile(r"(?i)\b(?:ro\.(?:boot\.)?serialno|ro\.ril\.oem\.sno|(?:device)?serial(?:number)?)\s*[:=]\s*[^\s,;}]+"), "[REDACTED_SERIAL]"),
     ("android_id", re.compile(r"(?i)\b(?:android_id|ssa_id)\s*[:=]\s*[^\s,;}]+"), "[REDACTED_DEVICE_ID]"),
@@ -101,7 +104,7 @@ def scan_sensitive_text(text):
         match = pattern.search(text)
         if match:
             # Field labels remain useful structural context after their payload is replaced.
-            if rule in {"notification_content", "clipboard_content", "account", "credential_field"} and "[REDACTED_" in match.group(0):
+            if rule in {"authorization", "notification_content", "clipboard_content", "account", "credential_field"} and "[REDACTED_" in match.group(0):
                 continue
             findings.append("sensitive content: " + rule)
     if _IMEI_BARE.search(text):

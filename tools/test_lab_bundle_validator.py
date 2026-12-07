@@ -215,6 +215,42 @@ class LabBundleValidatorTests(unittest.TestCase):
         archive = self.make_bundle(files={"snapshots/display.txt": sanitized})
         self.assertEqual([], validate_bundle(archive))
 
+    def test_text_entries_must_be_valid_utf8(self):
+        errors = validate_bundle(self.make_bundle(files={"logs/evidence.log": b"invalid utf-8: \xff"}))
+        self.assertTrue(any("logs/evidence.log" in error and "UTF-8" in error for error in errors), errors)
+
+    def test_json_entries_must_be_valid_json(self):
+        errors = validate_bundle(self.make_bundle(files={"diagnostics/failure.json": '{"timestampMs": 1700000000000'}))
+        self.assertTrue(any("diagnostics/failure.json" in error and "JSON" in error for error in errors), errors)
+
+    def test_failure_diagnostics_timestamp_survives_redaction_as_valid_json(self):
+        manifest = self.sample_manifest("L3_ADB_TOOL", "CRASH_AND_PRIVILEGE")
+        handle, archive = tempfile.mkstemp(suffix=".zip")
+        os.close(handle)
+        self.addCleanup(lambda: Path(archive).unlink(missing_ok=True))
+        phone = "".join(map(chr, (49, 51, 56, 48, 48, 49, 51, 56, 48, 48, 48)))
+        imei = "".join(map(chr, (49, 50, 51, 52, 53, 54, 55, 56, 57, 48, 49, 50, 51, 52, 53)))
+        diagnostics = (
+            '{"type":"FailureDiagnostics","timestampMs":1700000000000,'
+            f'"phone":"{phone}","imei":"{imei}"' + "}"
+        )
+        build_bundle(archive, manifest, {"diagnostics/FailureDiagnostics.json": diagnostics})
+        with zipfile.ZipFile(archive) as bundle:
+            raw = bundle.read("diagnostics/FailureDiagnostics.json")
+        parsed = json.loads(raw.decode("utf-8"))
+        self.assertEqual(1700000000000, parsed["timestampMs"])
+        self.assertIn("REDACTED_PHONE", parsed["phone"])
+        self.assertEqual("[REDACTED_DEVICE_ID]", parsed["imei"])
+        self.assertEqual([], validate_bundle(archive))
+
+    def test_authorization_redaction_preserves_json_field_syntax(self):
+        redacted, _ = redact_text('{"Authorization":"Bearer secret-value"}')
+
+        self.assertEqual(
+            {"Authorization": "Bearer [REDACTED_TOKEN]"},
+            json.loads(redacted),
+        )
+
     def test_redaction_covers_identity_hardware_and_unrelated_logs(self):
         phone = "Phone +" + str(1) + " " + str(415) + " " + str(555) + " " + str(1320)
         source = (

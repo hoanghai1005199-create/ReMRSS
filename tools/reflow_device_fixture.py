@@ -45,6 +45,28 @@ def _number(obj, *keys):
     return 0
 
 
+def _optional_number(obj, *keys):
+    if not isinstance(obj, dict):
+        return None
+    for key in keys:
+        value = obj.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return int(value)
+    return None
+
+
+def _json_object(value):
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
 def _display_lines(text):
     displays = []
     compact = re.compile(r"Display\s+(\d+):.*?type=(\w+).*?name=([^,]+),\s*(\d+)\s*x\s*(\d+),\s*density\s*(\d+)", re.I)
@@ -101,10 +123,14 @@ def _safe_name(value):
 
 def _extract(archive_path):
     with zipfile.ZipFile(archive_path) as archive:
-        names = set(archive.namelist())
         manifest = json.loads(archive.read("manifest.json"))
         tier = manifest["captureSource"]
+        after_state = _json(archive, ["snapshots/after_state.json"])
+        before_state = _json(archive, ["snapshots/before_state.json"])
+        session_state = after_state or before_state
         props = _json(archive, ["snapshots/compatibility_raw.json", "snapshots/device-properties.json"])
+        if not props:
+            props = _json_object(session_state.get("compatibilityDiagnostics"))
         device = manifest["device"]
         profile = {key: device.get(key, props.get(key, "")) for key in
                    ("manufacturer", "brand", "model", "device", "sdkInt", "release", "miuiVersion")}
@@ -123,8 +149,10 @@ def _extract(archive_path):
                 value = match.group(1).strip()
                 profile[key] = int(value) if key == "sdkInt" and value.isdigit() else _safe_name(value)
         rear = _json(archive, ["snapshots/rear_display_state.json"])
+        if not rear:
+            rear = _json_object(session_state.get("rearDisplayState"))
         compat = props if isinstance(props, dict) else {}
-        rear_state = rear.get("rearDisplayState") if isinstance(rear, dict) else None
+        rear_state = rear.get("rearDisplayState", rear) if isinstance(rear, dict) else None
         if isinstance(rear_state, str):
             try:
                 rear_state = json.loads(rear_state)
@@ -144,13 +172,29 @@ def _extract(archive_path):
                              "type": item.get("type", "UNKNOWN"), "flags": item.get("flags", []),
                              "isInternal": bool(item.get("isInternal", item.get("type") in (1, "INTERNAL"))),
                              "name": _safe_name(str(item.get("name", "")))})
-        display_text = _text(archive, ["snapshots/dumpsys_display.txt", "snapshots/probe-display.txt"])
+        display_text = _text(archive, [
+            "snapshots/dumpsys_after_display.txt", "snapshots/after-display.txt",
+            "snapshots/after_display.txt", "snapshots/dumpsys_before_display.txt",
+            "snapshots/before-display.txt", "snapshots/before_display.txt",
+            "snapshots/dumpsys_display.txt", "snapshots/probe-display.txt",
+        ])
         if not displays:
             displays = _display_lines(display_text)
         geometry_obj = _json(archive, ["snapshots/camera_cutout_geometry.json"])
+        if not geometry_obj:
+            viewport_snapshot = _json_object(session_state.get("rearCastViewport"))
+            if viewport_snapshot:
+                geometry_obj = {"rearCastViewport": viewport_snapshot}
         viewport = geometry_obj.get("rearCastViewport", {}) if isinstance(geometry_obj, dict) else {}
         if not isinstance(viewport, dict):
             viewport = {}
+        viewport_bounds = geometry_obj.get("viewportBounds") if isinstance(geometry_obj, dict) else None
+        if not isinstance(viewport_bounds, dict):
+            viewport_bounds = viewport.get("viewportBounds")
+        if not isinstance(viewport_bounds, dict) and all(key in viewport for key in ("left", "top", "right", "bottom")):
+            viewport_bounds = viewport
+        if not isinstance(viewport_bounds, dict):
+            viewport_bounds = {}
         width = _number(geometry_obj, "physicalWidth", "widthPx", "width") or _number(viewport, "physicalWidth", "widthPx", "width") or _number(rear_state, "width", "widthPx")
         height = _number(geometry_obj, "physicalHeight", "heightPx", "height") or _number(viewport, "physicalHeight", "heightPx", "height") or _number(rear_state, "height", "heightPx")
         if not width or not height:
@@ -161,11 +205,16 @@ def _extract(archive_path):
         bounds = geometry_obj.get("cutoutBounds", [])
         if not isinstance(bounds, list) or len(bounds) != 4 or not all(isinstance(n, int) for n in bounds):
             bounds = []
-        if not bounds and _number(viewport, "left") + _number(viewport, "right") + _number(viewport, "top") + _number(viewport, "bottom") > 0:
-            bounds = []
+        safe_top = _optional_number(geometry_obj, "safeTopPx", "safeTop")
+        safe_bottom = _optional_number(geometry_obj, "safeBottomPx", "safeBottom")
+        if safe_top is None:
+            safe_top = _optional_number(viewport_bounds, "top") or 0
+        if safe_bottom is None:
+            viewport_bottom = _optional_number(viewport_bounds, "bottom")
+            safe_bottom = max(0, height - viewport_bottom) if viewport_bottom is not None else 0
         geometry = {"widthPx": width, "heightPx": height,
-                    "safeTopPx": _number(geometry_obj, "safeTopPx", "safeTop", "top") or _number(viewport, "top"),
-                    "safeBottomPx": _number(geometry_obj, "safeBottomPx", "safeBottom", "bottom") or _number(viewport, "bottom"),
+                    "safeTopPx": safe_top,
+                    "safeBottomPx": safe_bottom,
                     "cutoutBounds": bounds}
         getevent = _text(archive, ["snapshots/input_devices_getevent.txt", "snapshots/getevent_pl.txt", "snapshots/getevent.txt"])
         devices = []
@@ -174,7 +223,12 @@ def _extract(archive_path):
             x = re.search(r"ABS_MT_POSITION_X.*?max\s+(\d+)", block)
             y = re.search(r"ABS_MT_POSITION_Y.*?max\s+(\d+)", block)
             device_name = _safe_name(name.group(1) if name else "")
-            input_text = _text(archive, ["snapshots/dumpsys_input.txt", "snapshots/probe-input.txt"])
+            input_text = _text(archive, [
+                "snapshots/dumpsys_after_input.txt", "snapshots/after-input.txt",
+                "snapshots/after_input.txt", "snapshots/dumpsys_before_input.txt",
+                "snapshots/before-input.txt", "snapshots/before_input.txt",
+                "snapshots/dumpsys_input.txt", "snapshots/probe-input.txt",
+            ])
             devices.append({"eventPath": f"event#{index}", "name": device_name,
                             "absXMax": int(x.group(1)) if x else 0, "absYMax": int(y.group(1)) if y else 0,
                             "isTouchscreen": "INPUT_PROP_DIRECT" in block or "TOUCH" in block.upper(),

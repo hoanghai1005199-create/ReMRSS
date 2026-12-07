@@ -70,4 +70,6 @@ progress.md
 
 /.local/lab-bundles/
 /lab-bundles-raw/
+remrss-lab-*.zip
+remrss-adb-*.zip
 *.remrss-lab.zip

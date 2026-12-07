@@ -24,6 +24,7 @@ $Truncated = $false
 $Work = $null
 $IsolationChanged = $false
 $IsolationApplied = $false
+$RestoreFailed = $false
 $WasEnabledBefore = $null
 $RestoredAfterCapture = $null
 $IsolationInstalled = $false
@@ -169,6 +170,75 @@ function Get-PackageEnabledState {
     catch { Add-Gap "disabled package status $Package" 'COMMAND_FAILED' '无法确认此应用当前是否启用。'; return 'unknown' }
 }
 
+function Test-PackageEnabled {
+    param([string]$Package)
+    try {
+        $enabled = Invoke-Adb @('shell', 'pm', 'list', 'packages', '-e')
+        return ($enabled -match "(?m)^package:$([regex]::Escape($Package))$")
+    }
+    catch {
+        Add-Gap "enabled package status $Package" 'COMMAND_FAILED' '无法确认正式版当前是否已启用。'
+        return $false
+    }
+}
+
+function Get-CrashLogcatText {
+    param([string]$Text)
+    $result = New-Object System.Collections.Generic.List[string]
+    $block = New-Object System.Collections.Generic.List[string]
+    $blockRelevant = $false
+    foreach ($line in ($Text -split "`r?`n")) {
+        if ($line -notmatch '^\S+\s+\S+\s+\d+\s+\d+\s+[VDIWEAF]\s+([^:]+):') { continue }
+        $tag = $Matches[1].Trim()
+        $relevant = $line -match '(?i)top\.zainzh\.rearscreen|ReMRSS|Shizuku'
+        if ($tag -eq 'AndroidRuntime') {
+            if ($line -match 'AndroidRuntime:\s*FATAL EXCEPTION') {
+                if ($block.Count -gt 0 -and $blockRelevant) { $result.AddRange($block) }
+                $block.Clear()
+                $block.Add($line)
+                $blockRelevant = $relevant
+            }
+            elseif ($block.Count -gt 0) {
+                $block.Add($line)
+                if ($relevant) { $blockRelevant = $true }
+            }
+            elseif ($relevant) {
+                $result.Add($line)
+            }
+            continue
+        }
+        if ($tag -eq 'Shizuku' -or $tag.StartsWith('ReMRSS', [StringComparison]::Ordinal) -or
+            $tag.StartsWith('MRSS', [StringComparison]::Ordinal) -or
+            $tag -eq $script:PackagePrefix -or $tag.StartsWith($script:PackagePrefix + '.', [StringComparison]::Ordinal)) {
+            $result.Add($line)
+        }
+    }
+    if ($block.Count -gt 0 -and $blockRelevant) { $result.AddRange($block) }
+    return ($result -join "`n")
+}
+
+function Get-TextDiff {
+    param([string[]]$Before, [string[]]$After)
+    $prefix = 0
+    while ($prefix -lt $Before.Length -and $prefix -lt $After.Length -and $Before[$prefix] -ceq $After[$prefix]) {
+        $prefix++
+    }
+    if ($prefix -eq $Before.Length -and $prefix -eq $After.Length) { return '' }
+
+    $suffix = 0
+    while (($Before.Length - $suffix) -gt $prefix -and ($After.Length - $suffix) -gt $prefix -and
+        $Before[$Before.Length - $suffix - 1] -ceq $After[$After.Length - $suffix - 1]) {
+        $suffix++
+    }
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('--- before')
+    $lines.Add('+++ after')
+    $lines.Add('@@')
+    for ($index = $prefix; $index -lt ($Before.Length - $suffix); $index++) { $lines.Add('-' + $Before[$index]) }
+    for ($index = $prefix; $index -lt ($After.Length - $suffix); $index++) { $lines.Add('+' + $After[$index]) }
+    return ($lines -join "`n")
+}
+
 function Get-PackageStateText {
     $lines = New-Object System.Collections.Generic.List[string]
     $packages = @()
@@ -217,12 +287,17 @@ function Restore-FormalRelease {
     if ($script:IsolationChanged) {
         try {
             $null = Invoke-Adb @('shell', 'pm', 'enable', $script:FormalPackage)
+            if (-not (Test-PackageEnabled $script:FormalPackage)) {
+                throw "pm enable did not confirm $script:FormalPackage in pm list packages -e"
+            }
             $script:IsolationChanged = $false
             $script:RestoredAfterCapture = $true
+            $script:RestoreFailed = $false
             Write-Host '已恢复正式版。'
         }
         catch {
             $script:RestoredAfterCapture = $false
+            $script:RestoreFailed = $true
             Write-Warning "无法自动恢复正式版；请到 Android 系统设置 → 应用中启用 $script:FormalPackage。"
         }
     }
@@ -290,12 +365,19 @@ try {
             # Arm finally before the state-changing command; if adb is interrupted
             # after Android applies it, cleanup still attempts pm enable.
             $IsolationChanged = $true
-            $IsolationApplied = $true
-            $IsolationMode = 'PM_DISABLE_USER'
             $null = Invoke-Adb @('shell', 'pm', 'disable-user', '--user', '0', $FormalPackage)
-            Write-Host '录证期间已临时隔离正式版。'
+            if ((Get-PackageEnabledState $FormalPackage) -eq 'disabled') {
+                $IsolationApplied = $true
+                $IsolationMode = 'PM_DISABLE_USER'
+                Write-Host '录证期间已临时隔离正式版。'
+            }
+            else {
+                $IsolationMode = 'CONFLICT_WARN_ONLY'
+                Add-Gap 'formal release isolation' 'STATE_UNCONFIRMED' 'pm disable-user 已成功返回，但未能确认正式版处于停用状态。'
+            }
         }
         catch {
+            $IsolationMode = 'CONFLICT_WARN_ONLY'
             Add-Gap 'formal release isolation' 'COMMAND_FAILED' $_.Exception.Message
         }
     }
@@ -337,6 +419,7 @@ try {
         }
         'session' {
             Capture-SnapshotSet 'before'
+            Capture-AdbFile 'snapshots/getevent.txt' 'getevent -pl session' @('shell', 'getevent', '-pl')
             $logcatBaseline = ''
             try {
                 $baselineLine = Invoke-Adb @('logcat', '-t', '1', '-v', 'threadtime')
@@ -365,14 +448,18 @@ try {
                 @('window-displays', 'window'),
                 @('input', 'input')
             )) {
-                $before = Get-Content -Raw (Join-Path $Work "snapshots/before-$($pair[0]).txt")
-                $after = Get-Content -Raw (Join-Path $Work "snapshots/after-$($pair[0]).txt")
-                $summary = if ($before -ceq $after) { 'No textual changes detected.' } else { 'Before/after snapshots differ.' }
-                Write-RedactedFile "diagnostics/$($pair[1])-diff.txt" $summary
+                $before = [System.IO.File]::ReadAllLines((Join-Path $Work "snapshots/before-$($pair[0]).txt"))
+                $after = [System.IO.File]::ReadAllLines((Join-Path $Work "snapshots/after-$($pair[0]).txt"))
+                $diff = Get-TextDiff $before $after
+                Write-RedactedFile "diagnostics/$($pair[1])-diff.txt" $diff
             }
         }
         'crash' {
-            Capture-AdbFile 'logs/crash-logcat.txt' 'logcat crash buffer' @('logcat', '-b', 'crash', '-d')
+            Capture-AdbFile 'logs/crash-logcat.txt' 'logcat crash buffer' @('logcat', '-b', 'crash', '-d', '-v', 'threadtime')
+            $crashPath = Join-Path $Work 'logs/crash-logcat.txt'
+            $filteredCrash = Get-CrashLogcatText ([System.IO.File]::ReadAllText($crashPath))
+            $null = $Files.Remove(($Files | Where-Object { $_.path -eq 'logs/crash-logcat.txt' } | Select-Object -First 1))
+            Write-RedactedFile 'logs/crash-logcat.txt' $filteredCrash
             Capture-AdbFile 'diagnostics/exit-info.txt' 'dumpsys activity exit-info' @('shell', 'dumpsys', 'activity', 'exit-info')
             $exitPath = Join-Path $Work 'diagnostics/exit-info.txt'
             $exitLines = Get-Content $exitPath | Where-Object { $_ -match '(?i)(Historical Process Exit|top\.zainzh\.rearscreen)' }
@@ -384,6 +471,7 @@ try {
     }
 
     Restore-FormalRelease
+    if ($RestoreFailed) { throw '无法确认正式版已恢复启用，采集操作失败。' }
     $endedAt = [DateTime]::UtcNow
     $inventory = @($Files.ToArray())
     $manifest = [ordered]@{
