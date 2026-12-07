@@ -23,6 +23,7 @@
     <string name="ai_rear_restored">原始檔案已還原。請在妙享背屏重新選用原始桌布。</string>
     <string name="ai_rear_conflict">原位置已有別的變更，沒有覆寫。原始備份仍保留。</string>
     <string name="ai_rear_write_error">未確認寫入或還原完成。請保持 Shizuku 連線並重試還原；還原前請勿解除安裝 映橋。</string>
+    <string name="ai_rear_format_rejected">這張壁紙的格式不受支援，原壁紙未寫入。請選擇另一張。</string>
     <string name="ai_rear_allow_unlocked">主螢幕解鎖時也可啟動</string>
     <string name="ai_rear_allow_unlocked_hint">適用於所有背屏捷徑。關閉時，只能在主螢幕鎖定後使用。</string>
     <string name="ai_rear_unlocked_blocked">請先鎖定主螢幕</string>

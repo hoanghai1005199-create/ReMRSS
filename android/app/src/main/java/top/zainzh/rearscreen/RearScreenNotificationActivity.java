@@ -237,7 +237,7 @@ public class RearScreenNotificationActivity extends Activity {
         animateReadableNotification();
         renderSessionGate.markRendered(animationId);
         contentInitialized = true;
-        reportOwnedNotificationDisplayedWhenVisible();
+        reportNotificationDisplayedWhenVisible();
         
         setNotificationClickLabel(container);
         // 依据当前通知规则关闭或在主屏打开来源应用。
@@ -290,7 +290,7 @@ public class RearScreenNotificationActivity extends Activity {
     protected void onResume() {
         super.onResume();
         reconcileDisplayState();
-        reportOwnedNotificationDisplayedWhenVisible();
+        reportNotificationDisplayedWhenVisible();
         long resumeTime = System.currentTimeMillis();
         Log.d(TAG, String.format("[%tT.%tL] 🟢 onResume", resumeTime, resumeTime));
     }
@@ -406,7 +406,7 @@ public class RearScreenNotificationActivity extends Activity {
                     return;
                 }
                 contentInitialized = true;
-                reportOwnedNotificationDisplayedWhenVisible();
+                reportNotificationDisplayedWhenVisible();
                 scheduleAutomaticFinish();
                 
                 // 启动wakeup循环
@@ -442,18 +442,17 @@ public class RearScreenNotificationActivity extends Activity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             completeRearPresentationIfReady();
-            reportOwnedNotificationDisplayedWhenVisible();
+            reportNotificationDisplayedWhenVisible();
         }
     }
 
-    private void reportOwnedNotificationDisplayedWhenVisible() {
-        if (!getIntent().getBooleanExtra("ownedNotification", false)) return;
+    private void reportNotificationDisplayedWhenVisible() {
         if (!isActualRenderSession(acceptedAnimationId)) return;
         View root = findViewById(R.id.notification_root);
         if (root == null) return;
         long targetSession = acceptedAnimationId;
         root.post(() -> {
-            if (!isValidOwnedNotificationWindow(root, targetSession) || ownedRenderReportedSession == targetSession ||
+            if (!isValidNotificationWindow(root, targetSession) || ownedRenderReportedSession == targetSession ||
                     ownedRenderDrawListener != null) return;
             android.view.ViewTreeObserver observer = root.getViewTreeObserver();
             if (!observer.isAlive()) return;
@@ -470,11 +469,15 @@ public class RearScreenNotificationActivity extends Activity {
                         ownedRenderDrawObserver = null;
                         ownedRenderDrawListener = null;
                     }
-                    if (!isValidOwnedNotificationWindow(root, targetSession) || ownedRenderReportedSession == targetSession
+                    if (!isValidNotificationWindow(root, targetSession) || ownedRenderReportedSession == targetSession
                             || !renderSessionGate.claimDisplayed(animationId, targetSession)) return;
                     ownedRenderReportedSession = targetSession;
-                    NotificationService.ownedNotificationDisplayed(targetSession, currentDisplayId(), currentDisplayIsOn(),
-                            drawEventUptime);
+                    if (getIntent().getBooleanExtra("ownedNotification", false)) {
+                        NotificationService.ownedNotificationDisplayed(targetSession, currentDisplayId(), currentDisplayIsOn(),
+                                drawEventUptime);
+                    } else {
+                        NotificationService.ordinaryNotificationDisplayed(targetSession);
+                    }
                 };
                 if (!root.post(afterDraw)) lifecycleHandler.post(afterDraw);
             };
@@ -482,6 +485,17 @@ public class RearScreenNotificationActivity extends Activity {
             observer.addOnDrawListener(ownedRenderDrawListener);
             root.invalidate();
         });
+    }
+
+    private boolean isValidNotificationWindow(View root, long targetSession) {
+        if (getIntent().getBooleanExtra("ownedNotification", false))
+            return isValidOwnedNotificationWindow(root, targetSession);
+        return RearAnimationManager.isCurrent(RearAnimationManager.AnimationType.NOTIFICATION, targetSession)
+                && isActualRenderSession(targetSession) && renderSessionGate.isRenderedBy(animationId, targetSession)
+                && !isFinishing() && !isDestroyed() && hasWindowFocus() && contentInitialized
+                && RearDisplay.isRear(currentDisplayId()) && currentDisplayIsOn()
+                && root.getWidth() > 0 && root.getHeight() > 0 && root.isAttachedToWindow()
+                && root.isShown() && root.getWindowVisibility() == View.VISIBLE;
     }
 
     private boolean isValidOwnedNotificationWindow(View root, long targetSession) {

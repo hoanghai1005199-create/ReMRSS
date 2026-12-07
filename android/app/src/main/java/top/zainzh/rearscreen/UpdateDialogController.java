@@ -37,6 +37,9 @@ final class UpdateDialogController {
         boolean installerOpened;
         boolean permissionOpened;
         boolean installerError;
+        String operationId;
+        FailureDiagnostics.Entry updateEntry;
+        UpdateDownloadTask.Phase recordedPhase;
 
         synchronized void complete(ReleaseUpdateChecker.Result completed) {
             checking = false;
@@ -61,6 +64,7 @@ final class UpdateDialogController {
             installerOpened = false;
             permissionOpened = false;
             installerError = false;
+            recordedPhase = null;
         }
 
         @Override protected synchronized void onCleared() {
@@ -105,6 +109,8 @@ final class UpdateDialogController {
     private static final String KEY_DIALOG_MANIFEST = "update_dialog_manifest";
     private static final String KEY_DIALOG_STATUS = "update_dialog_status";
     private static final String KEY_DIALOG_TAG = "update_dialog_tag";
+    private static final String KEY_OPERATION_ID = "update_diagnostic_operation";
+    private static final String KEY_UPDATE_ENTRY = "update_diagnostic_entry";
 
     private final MainActivity activity;
     private final UpdateDialogUi ui;
@@ -156,6 +162,12 @@ final class UpdateDialogController {
         session.pendingManualResult = readResult(saved, KEY_PENDING_MANUAL,
                 KEY_PENDING_MANUAL_STATUS, KEY_PENDING_MANUAL_TAG, session.channel);
         session.automaticOfferConsumed = saved.getBoolean(KEY_AUTO_CONSUMED, false);
+        session.operationId = saved.getString(KEY_OPERATION_ID);
+        String entryName = saved.getString(KEY_UPDATE_ENTRY);
+        if (entryName != null) {
+            try { session.updateEntry = FailureDiagnostics.Entry.valueOf(entryName); }
+            catch (IllegalArgumentException invalid) { session.updateEntry = null; }
+        }
         // A process death loses the worker. Reopen the same logical request on first foreground.
         session.checking = false;
         if (wasChecking && session.currentCheckAutomatic) session.automaticCheckClaimed = false;
@@ -306,12 +318,82 @@ final class UpdateDialogController {
         session.checking = true;
         session.currentCheckAutomatic = automatic;
         session.manualRequested = !automatic;
-        boolean started = session.checker.check(BuildConfig.SOURCE_TAG, session.channel, session::complete);
+        session.operationId = java.util.UUID.randomUUID().toString();
+        session.updateEntry = automatic ? FailureDiagnostics.Entry.UPDATE_AUTOMATIC
+                : FailureDiagnostics.Entry.UPDATE_MANUAL;
+        session.recordedPhase = null;
+        recordUpdate(FailureDiagnostics.Stage.CHECK, FailureDiagnostics.Outcome.UNCONFIRMED,
+                FailureDiagnostics.Reason.UNKNOWN);
+        boolean started = session.checker.check(BuildConfig.SOURCE_TAG, session.channel,
+                completed -> {
+                    synchronized (session) {
+                        recordCheckResult(completed);
+                        session.complete(completed);
+                    }
+                });
         if (!started) {
             session.checking = false;
             session.currentCheckAutomatic = false;
+            recordUpdate(FailureDiagnostics.Stage.CHECK, FailureDiagnostics.Outcome.SKIPPED,
+                    FailureDiagnostics.Reason.UNKNOWN);
             if (automatic) session.automaticCheckClaimed = false;
         }
+    }
+
+    private void recordCheckResult(ReleaseUpdateChecker.Result result) {
+        // Keep the entry assigned when this operation began. A manual request can reuse an
+        // automatic in-flight check for UI feedback without changing its diagnostic provenance.
+        FailureDiagnostics.Outcome outcome;
+        FailureDiagnostics.Reason reason = FailureDiagnostics.Reason.UNKNOWN;
+        switch (result.status) {
+            case AVAILABLE:
+            case CURRENT:
+            case LOCAL_NEWER:
+                outcome = FailureDiagnostics.Outcome.COMPLETED;
+                break;
+            case INCOMPATIBLE:
+            case INVALID_RESPONSE:
+                outcome = FailureDiagnostics.Outcome.REJECTED;
+                reason = FailureDiagnostics.Reason.VALIDATION_FAILED;
+                break;
+            default:
+                outcome = FailureDiagnostics.Outcome.FAILED;
+        }
+        recordUpdate(FailureDiagnostics.Stage.CHECK, outcome, reason);
+    }
+
+    private void recordUpdate(FailureDiagnostics.Stage stage, FailureDiagnostics.Outcome outcome,
+            FailureDiagnostics.Reason reason) {
+        if (session.operationId == null || session.updateEntry == null) return;
+        FailureDiagnostics.INSTANCE.record(activity, new FailureDiagnostics.Record(session.operationId,
+                System.currentTimeMillis(), FailureDiagnostics.Feature.UPDATE, session.updateEntry,
+                stage, outcome, reason,
+                java.util.Collections.<FailureDiagnostics.Evidence>emptySet(), BuildConfig.VERSION_NAME));
+    }
+
+    private void recordDownloadState(UpdateDownloadTask.State state) {
+        if (session.recordedPhase == state.phase) return;
+        session.recordedPhase = state.phase;
+        FailureDiagnostics.Stage stage = state.phase == UpdateDownloadTask.Phase.VERIFYING
+                || state.phase == UpdateDownloadTask.Phase.READY
+                ? FailureDiagnostics.Stage.VERIFY : FailureDiagnostics.Stage.DOWNLOAD;
+        FailureDiagnostics.Outcome outcome = FailureDiagnostics.Outcome.UNCONFIRMED;
+        FailureDiagnostics.Reason reason = FailureDiagnostics.Reason.UNKNOWN;
+        if (state.phase == UpdateDownloadTask.Phase.READY) {
+            outcome = FailureDiagnostics.Outcome.COMPLETED;
+        } else if (state.phase == UpdateDownloadTask.Phase.ERROR) {
+            boolean verification = state.error == UpdateDownloadTask.Error.HASH
+                    || state.error == UpdateDownloadTask.Error.PACKAGE
+                    || state.error == UpdateDownloadTask.Error.VERSION
+                    || state.error == UpdateDownloadTask.Error.SIGNATURE;
+            stage = verification ? FailureDiagnostics.Stage.VERIFY : FailureDiagnostics.Stage.DOWNLOAD;
+            outcome = verification ? FailureDiagnostics.Outcome.REJECTED : FailureDiagnostics.Outcome.FAILED;
+            reason = state.error == UpdateDownloadTask.Error.STORAGE
+                    ? FailureDiagnostics.Reason.STORAGE_FAILED
+                    : verification || state.error == UpdateDownloadTask.Error.SIZE
+                    ? FailureDiagnostics.Reason.VALIDATION_FAILED : FailureDiagnostics.Reason.UNKNOWN;
+        }
+        recordUpdate(stage, outcome, reason);
     }
 
     void offerAutomaticResultIfReady() {
@@ -411,6 +493,8 @@ final class UpdateDialogController {
             writeResult(saved, KEY_PENDING_MANUAL, KEY_PENDING_MANUAL_STATUS,
                     KEY_PENDING_MANUAL_TAG, session.pendingManualResult);
             saved.putBoolean(KEY_AUTO_CONSUMED, session.automaticOfferConsumed);
+            if (session.operationId != null) saved.putString(KEY_OPERATION_ID, session.operationId);
+            if (session.updateEntry != null) saved.putString(KEY_UPDATE_ENTRY, session.updateEntry.name());
             ReleaseUpdateChecker.Result resultToSave = session.visible ? session.result
                     : session.pendingAutomaticOffer ? session.pendingAutomaticResult : null;
             if (resultToSave != null) {
@@ -435,7 +519,12 @@ final class UpdateDialogController {
         }
     }
 
-    private void attachTask() { if (session.task != null) session.task.attach(state -> render()); }
+    private void attachTask() {
+        if (session.task != null) session.task.attach(state -> {
+            synchronized (session) { recordDownloadState(state); }
+            render();
+        });
+    }
 
     private void render() {
         if (!session.visible || session.result == null) { ui.dismiss(); return; }
@@ -524,8 +613,15 @@ final class UpdateDialogController {
             if (!activity.canInstallUpdates()) {
                 try {
                     session.permissionOpened = true;
+                    recordUpdate(FailureDiagnostics.Stage.AUTHORIZING, FailureDiagnostics.Outcome.REJECTED,
+                            FailureDiagnostics.Reason.PERMISSION_DENIED);
                     activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + activity.getPackageName())));
-                } catch (RuntimeException unavailable) { session.permissionOpened = false; session.installerError = true; render(); }
+                } catch (RuntimeException unavailable) {
+                    session.permissionOpened = false; session.installerError = true;
+                    recordUpdate(FailureDiagnostics.Stage.AUTHORIZING, FailureDiagnostics.Outcome.FAILED,
+                            FailureDiagnostics.Reason.UNKNOWN);
+                    render();
+                }
             } else session.task.verifyAgain();
         }
     }
@@ -534,7 +630,15 @@ final class UpdateDialogController {
         try {
             session.installerOpened = true;
             activity.startActivity(UpdateInstaller.intent(activity, session.task.state().file));
-        } catch (RuntimeException unavailable) { session.installerOpened = false; session.installerError = true; render(); }
+            // Android accepted the verified APK handoff. The installer result is not returned here.
+            recordUpdate(FailureDiagnostics.Stage.HANDOFF, FailureDiagnostics.Outcome.COMPLETED,
+                    FailureDiagnostics.Reason.UNKNOWN);
+        } catch (RuntimeException unavailable) {
+            session.installerOpened = false; session.installerError = true;
+            recordUpdate(FailureDiagnostics.Stage.HANDOFF, FailureDiagnostics.Outcome.FAILED,
+                    FailureDiagnostics.Reason.UNKNOWN);
+            render();
+        }
     }
 
     private void openRelease(String url) {

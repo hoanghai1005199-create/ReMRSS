@@ -288,6 +288,17 @@
                 <data android:scheme="${mrssScheme}"/>
             </intent-filter>
         </activity>
+
+        <!-- Private QS trampoline preserves the user-initiated Activity launch while
+             making tile attribution impossible to assert through the exported URI route. -->
+        <activity
+            android:name=".CastTileUriActivity"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:theme="@style/Theme.Transparent"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="${applicationId}.uri" />
         
         <activity
             android:name=".PermissionChecksActivity"

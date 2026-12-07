@@ -36,7 +36,7 @@
     <string name="tutorial_background_title">背景執行與更新</string>
     <string name="tutorial_background_steps">長期使用通知、充電動畫或常亮時，可到「更多 → 權限檢測」查看背景限制。Android 電池最佳化豁免與小米的應用程式省電「無限制」是不同設定；也要在系統中確認自動啟動。\n重啟後先恢復所選的權限來源：Shizuku 需要重新啟動服務，Root 需要原授權仍有效。自動啟動不能代替控制服務連線。\n可到「更多 → 檢查更新」手動檢查。下載後依系統提示安裝，需要時才允許該來源安裝。\n若想在最近任務中看到 映橋，到「更多 → 應用程式偏好」關閉「在最近任務中隱藏」。</string>
     <string name="tutorial_troubleshooting_title">功能未生效時如何排查</string>
-    <string name="tutorial_troubleshooting_steps">控制服務未連線：先在「背屏」看目前選的是 Shizuku 還是 Root，確認服務已啟動並獲授權，再重試剛才的操作。\n通知未出現：確認已選的來源發出了新通知，再檢查通知存取權、勿擾與倒扣條件。充電動畫未出現：檢查充電顯示、控制服務與背景限制。\n如仍有問題，到「更多 → 診斷資訊」查看連線狀態，或在「更多 → 關於 → 提交意見回饋」提供機型、系統版本、重現步驟及實際情況。</string>
+    <string name="tutorial_troubleshooting_steps">控制服務未連線：先在「背屏」看目前選的是 Shizuku 還是 Root，確認服務已啟動並獲授權，再重試剛才的操作。\n通知未出現：確認已選的來源發出了新通知，再檢查通知存取權、勿擾與倒扣條件。充電動畫未出現：檢查充電顯示、控制服務與背景限制。\n如仍有問題，到「更多 → 執行狀態 → 診斷資訊」或首頁「連接詳情」查看。可直接複製或分享已留存報告，無須重現問題。報告標示實際涵蓋時段（最長 72 小時）；沒有記錄不代表問題未發生，「未確認」也不代表成功。仍需回報時，到「更多 → 關於 → 提交意見回饋」提供機型、系統版本、重現步驟及實際情況。</string>
     <string name="tutorial_open_permissions">開啟權限檢測</string>
     <string name="tutorial_source_title">教學來源</string>
     <string name="tutorial_source_help">參考《Mrss 使用教程》並依目前 映橋 介面重新整理。原圖文由汐木澤、物博編寫，軟體原作者為 AntiOblivionis。原文包含舊版介面，線上查看原文需要網路連線。</string>

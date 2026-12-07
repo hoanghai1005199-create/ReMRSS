@@ -24,6 +24,7 @@
     <string name="ai_rear_restored">原文件已恢复。请在妙享背屏重选原壁纸。</string>
     <string name="ai_rear_conflict">原位置已有其他修改，未覆盖。原始备份仍保留。</string>
     <string name="ai_rear_write_error">未确认写入或恢复完成。请保持 Shizuku 连接，从这里重试恢复；恢复前请勿卸载 映桥。</string>
+    <string name="ai_rear_format_rejected">这张壁纸的格式不受支持，原壁纸未写入。请选择另一张。</string>
 
     <string name="ai_rear_allow_unlocked">主屏解锁时也可启动</string>
     <string name="ai_rear_allow_unlocked_hint">适用于所有背屏快捷键。关闭时，仅主屏锁定时可用。</string>

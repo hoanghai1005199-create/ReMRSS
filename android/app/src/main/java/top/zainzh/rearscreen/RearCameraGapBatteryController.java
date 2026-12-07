@@ -75,6 +75,9 @@ final class RearCameraGapBatteryController implements AutoCloseable {
                 if (current != null) battery.onReceive(context, current);
             } catch (RuntimeException e) {
                 registered = false; view.setPercentage(-1); view.setVisibility(View.GONE);
+                FailureDiagnostics.INSTANCE.aggregate(context, FailureDiagnostics.Feature.DISPLAY,
+                        FailureDiagnostics.Entry.BACKGROUND, FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE,
+                        System.currentTimeMillis());
                 android.util.Log.w("RearCameraGap", "Battery listener unavailable", e);
             }
         } else if (!show && registered) {

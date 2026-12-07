@@ -42,16 +42,23 @@ if cmd[:2] == ["devices", "-l"]:
     elif mode == "wrong_serial": print("List of devices attached\nother device product:x")
     else: print("List of devices attached\n" + target_serial + " device product:x")
 elif cmd == ["shell", "sh", "-c", "set -e; getprop ro.product.device; getprop ro.product.model; getprop ro.serialno"]:
-    rows = ["d708", "Xiaomi 17 Pro", "d708dac7"]
+    if mode == "phone_adb_error":
+        print("failed transport-phone-test physical-phone-test-serial", file=sys.stderr); sys.exit(12)
+    rows = ["d708", "Xiaomi 17 Pro", "physical-phone-test-serial"]
     if mode == "phone_bad_device": rows[0] = "wrong-device"
     if mode == "phone_bad_model": rows[1] = "wrong model"
     if mode == "phone_bad_serial": rows[2] = "wrong-serial"
+    if mode == "phone_trailing_space": rows[2] += " "
+    if mode == "phone_bad_device_whitespace": rows[0] += " "
     if mode == "phone_missing": rows.pop()
     if mode == "phone_extra": rows.append("extra")
-    print("\n".join(rows))
+    if mode == "phone_blank_line":
+        sys.stdout.write("\n".join(rows) + "\n\n")
+    else:
+        print("\n".join(rows))
 elif cmd[:3] == ["shell", "getprop", "ro.product.device"]: print("d708" if mode.startswith("phone") else ("emu64a" if mode != "bad_device" else "phone"))
 elif cmd[:3] == ["shell", "getprop", "ro.product.model"]: print("Xiaomi 17 Pro" if mode.startswith("phone") else "sdk_gphone64_arm64")
-elif cmd[:3] == ["shell", "getprop", "ro.serialno"]: print("d708dac7")
+elif cmd[:3] == ["shell", "getprop", "ro.serialno"]: print("physical-phone-test-serial")
 elif cmd[:3] == ["shell", "getprop", "ro.kernel.qemu"]: print("1")
 elif cmd[:3] == ["emu", "avd", "name"]: print("remrss-root-rc3-isolated\nOK")
 elif cmd[:3] == ["shell", "pm", "path"]:
@@ -77,7 +84,10 @@ elif cmd[:3] == ["shell", "am", "instrument"]:
     if not method: method = "runsOnlyOnRootDedicatedEmulatorAndDebugVariant"
     state["runner_active"] = True; save()
     with open(os.environ["FAKE_RUNNER_STARTED"], "w", encoding="utf-8") as f: f.write(str(os.getpid()))
-    if mode == "timeout_instrument":
+    if mode == "fail_second" and selector == os.environ.get("FAKE_FAIL_SELECTOR"):
+        print("INSTRUMENTATION_FAILED: Process crashed.\nINSTRUMENTATION_CODE: -1")
+        state["runner_active"] = False; save()
+    elif mode == "timeout_instrument":
         time.sleep(2)
         state["runner_active"] = False; save()
         with open(os.environ["FAKE_RUNNER_FINISHED"], "w", encoding="utf-8") as f: f.write("finished")
@@ -108,6 +118,10 @@ elif cmd[:3] == ["shell", "am", "instrument"]:
     else:
         print("INSTRUMENTATION_STATUS: class=" + class_name + "\nINSTRUMENTATION_STATUS: test=" + method + "\nINSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS: class=" + class_name + "\nINSTRUMENTATION_STATUS: test=" + method + "\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=\nTime: 0.1\n\nOK (1 test)\nINSTRUMENTATION_CODE: -1")
         state["runner_active"] = False; save()
+elif cmd[:3] == ["shell", "am", "force-stop"]:
+    state["force_stopped"] = cmd[3]
+    save()
+    print("Success")
 elif cmd[0] == "uninstall":
     package = cmd[1]
     if mode.endswith("fail_uninstall"):
@@ -156,6 +170,13 @@ class GuardedDeviceTests(unittest.TestCase):
         self.app.touch(); self.test.touch()
         self.aapt = self.root / "aapt"
         self.aapt.write_text(FAKE_AAPT, encoding="utf-8"); self.aapt.chmod(0o755)
+        self.phone_identity_path = self.root / "phone-identity.json"
+        self.phone_identity = {"expected_device": "d708", "expected_model": "Xiaomi 17 Pro", "expected_serial": "physical-phone-test-serial"}
+        self.phone_identity_path.write_text(json.dumps(self.phone_identity), encoding="utf-8")
+        self.phone_identity_path.chmod(0o600)
+        identity_path_patch = mock.patch.object(gd, "PHONE_IDENTITY_PATH", self.phone_identity_path)
+        identity_path_patch.start()
+        self.addCleanup(identity_path_patch.stop)
         self.session = {"schema_version": 1, "server": {"host": "127.0.0.1", "port": 5039}, "serial": "emulator-5586", "target": {"kind": "emulator", "expected_device": "emu64a", "expected_model": "sdk_gphone64_arm64", "avd_name": "remrss-root-rc3-isolated"}}
         self.env = {
             "FAKE_ADB_LOG": str(self.log), "FAKE_STATE": str(self.state_path),
@@ -189,8 +210,16 @@ class GuardedDeviceTests(unittest.TestCase):
                                  runner, selector, str(self.aapt), timeout,
                                  allow_phone_debug_tests=allow_phone_debug_tests)
 
+    def run_after_restart(self, first="top.zainzh.rearscreen.DiagnosticsRestartTest#writeEvidence",
+                          second="top.zainzh.rearscreen.DiagnosticsRestartTest#shareAndCopyEvidence",
+                          allow_phone_debug_tests=False):
+        return gd.run_instrument(str(self.fake), self.session, self.app, self.test,
+                                 "androidx.test.runner.AndroidJUnitRunner", first, str(self.aapt), 5,
+                                 allow_phone_debug_tests=allow_phone_debug_tests,
+                                 after_restart_selector=second)
+
     def phone_session(self):
-        return {"schema_version": 1, "server": {"host": "127.0.0.1", "port": 5039}, "serial": "d708dac7", "target": {"kind": "phone", "expected_device": "d708", "expected_model": "Xiaomi 17 Pro", "expected_serial": "d708dac7"}}
+        return {"schema_version": 1, "server": {"host": "127.0.0.1", "port": 5039}, "serial": "transport-phone-test", "target": {"kind": "phone", **self.phone_identity}}
 
     def test_pm_path_absent_exit_one_is_only_absence_case(self):
         self.assertFalse(gd.package_installed(str(self.fake), self.session, "top.zainzh.rearscreen.debug"))
@@ -292,22 +321,122 @@ class GuardedDeviceTests(unittest.TestCase):
         self.run_instrument("top.zainzh.rearscreen.DeviceIsolationSmokeTest")
         self.assertEqual([], self.state()["installed"])
 
+    def test_two_phase_mode_runs_in_order_force_stops_app_and_cleans_new_packages(self):
+        self.run_after_restart()
+        business = [command for command in self.commands()
+                    if command[:3] == ["shell", "am", "instrument"]
+                    or command[:3] == ["shell", "am", "force-stop"]]
+        self.assertEqual(["top.zainzh.rearscreen.DiagnosticsRestartTest#writeEvidence",
+                          "top.zainzh.rearscreen.DiagnosticsRestartTest#shareAndCopyEvidence"],
+                         [command[7].strip("'") for command in business if command[:3] == ["shell", "am", "instrument"]])
+        self.assertEqual(["shell", "am", "force-stop", "top.zainzh.rearscreen.debug"], business[1])
+        self.assertEqual([], self.state()["installed"])
+
+    def test_second_phase_failure_still_cleans_only_new_packages(self):
+        os.environ["FAKE_MODE"] = "fail_second"
+        os.environ["FAKE_FAIL_SELECTOR"] = "top.zainzh.rearscreen.DiagnosticsRestartTest#shareAndCopyEvidence"
+        with self.assertRaisesRegex(gd.GuardError, "崩溃"):
+            self.run_after_restart()
+        self.assertEqual([], self.state()["installed"])
+        calls = [command for command in self.commands()
+                 if command[:3] == ["shell", "am", "instrument"]]
+        self.assertEqual(2, len(calls))
+
+    def test_first_phase_failure_skips_restart_and_second_phase(self):
+        os.environ["FAKE_MODE"] = "failed_instrument"
+        with self.assertRaises(gd.GuardError):
+            self.run_after_restart()
+        self.assertEqual([], self.state()["installed"])
+        self.assertEqual(1, len([command for command in self.commands()
+                                if command[:3] == ["shell", "am", "instrument"]]))
+        self.assertFalse(any(command[:3] == ["shell", "am", "force-stop"] for command in self.commands()))
+
+    def test_two_phase_is_forbidden_on_phone_even_with_allow_flag(self):
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
+        self.session = self.phone_session()
+        with self.assertRaisesRegex(gd.GuardError, "仅允许在专用emulator"):
+            self.run_after_restart(allow_phone_debug_tests=True)
+        self.assertEqual([], self.invocations())
+
+    def test_two_phase_requires_two_exact_method_selectors(self):
+        for first, second in (("top.zainzh.rearscreen.DiagnosticsRestartTest", "top.zainzh.rearscreen.X#method"),
+                              ("top.zainzh.rearscreen.X#method", "top.zainzh.rearscreen.DiagnosticsRestartTest")):
+            with self.subTest(first=first, second=second), self.assertRaisesRegex(gd.GuardError, "两个精确"):
+                self.run_after_restart(first, second)
+            self.assertEqual([], self.invocations())
+
+    def test_private_phone_identity_rejects_missing_malformed_duplicate_and_unsafe_files(self):
+        session = self.phone_session()
+        contents = self.phone_identity_path.read_text(encoding="utf-8")
+        self.phone_identity_path.unlink()
+        with self.assertRaises(gd.GuardError):
+            gd.read_phone_identity()
+        gd.validate_session(self.session)  # Emulators do not depend on the phone trust root.
+        for payload in (
+            "{", '{"expected_device":"d708","expected_device":"other","expected_model":"Xiaomi 17 Pro","expected_serial":"physical-phone-test-serial"}',
+            json.dumps({key: value for key, value in self.phone_identity.items() if key != "expected_model"}),
+            json.dumps({**self.phone_identity, "extra": "not allowed"}),
+            json.dumps({**self.phone_identity, "expected_device": ""}),
+            json.dumps({**self.phone_identity, "expected_model": " Xiaomi 17 Pro"}),
+            json.dumps({**self.phone_identity, "expected_serial": "physical phone serial"}),
+        ):
+            self.phone_identity_path.write_text(payload, encoding="utf-8")
+            self.phone_identity_path.chmod(0o600)
+            with self.subTest(payload=payload), self.assertRaises(gd.GuardError):
+                gd.read_phone_identity()
+        self.phone_identity_path.write_text(contents, encoding="utf-8")
+        self.phone_identity_path.chmod(0o640)
+        if os.name == "posix":
+            with self.assertRaises(gd.GuardError):
+                gd.validate_session(session)
+        self.phone_identity_path.chmod(0o600)
+        link = self.root / "identity-link.json"
+        link.symlink_to(self.phone_identity_path)
+        with mock.patch.object(gd, "PHONE_IDENTITY_PATH", link), self.assertRaises(gd.GuardError):
+            gd.read_phone_identity()
+        self.assertEqual([], self.invocations())
+
+    def test_phone_session_metadata_is_compatible_but_cannot_change_trusted_identity(self):
+        session = self.phone_session()
+        session["target"]["owner_note"] = "allowed metadata"
+        gd.validate_session(session)
+        session["target"]["expected_serial"] = "other-device"
+        with self.assertRaises(gd.GuardError):
+            gd.validate_identity(str(self.fake), session)
+        self.assertEqual([], self.invocations())
+
+    def test_phone_adb_failure_does_not_echo_transport_or_hardware_identity(self):
+        os.environ["FAKE_MODE"] = "phone_adb_error"
+        os.environ["FAKE_SERIAL"] = "transport-phone-test"
+        session = self.phone_session()
+        with self.assertRaises(gd.GuardError) as raised:
+            gd.validate_identity(str(self.fake), session)
+        message = str(raised.exception)
+        self.assertNotIn(session["serial"], message)
+        self.assertNotIn(self.phone_identity["expected_serial"], message)
+        self.assertNotIn(self.phone_identity["expected_device"], message)
+        self.assertEqual(["devices", "-l"], self.commands()[0])
+        self.assertEqual(2, len(self.commands()))
+
     def test_phone_verify_is_read_only_and_checks_fixed_serial(self):
-        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "d708dac7"
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
         session = self.phone_session()
         gd.validate_identity(str(self.fake), session)
         self.assertEqual([["devices", "-l"], ["shell", "sh", "-c",
             "'set -e; getprop ro.product.device; getprop ro.product.model; getprop ro.serialno'"]], self.commands())
 
     def test_phone_batched_identity_rejects_each_mismatch_and_bad_shape(self):
-        os.environ["FAKE_SERIAL"] = "d708dac7"
+        os.environ["FAKE_SERIAL"] = "transport-phone-test"
         session = self.phone_session()
         for mode, message in (
-            ("phone_bad_device", "设备身份不匹配"),
-            ("phone_bad_model", "设备身份不匹配"),
-            ("phone_bad_serial", "拒绝非授权真机serial"),
+            ("phone_bad_device", "实际身份与本地私有身份配置不匹配"),
+            ("phone_bad_model", "实际身份与本地私有身份配置不匹配"),
+            ("phone_bad_serial", "实际身份与本地私有身份配置不匹配"),
+            ("phone_trailing_space", "实际身份与本地私有身份配置不匹配"),
+            ("phone_bad_device_whitespace", "实际身份与本地私有身份配置不匹配"),
             ("phone_missing", "真机身份回读不完整"),
             ("phone_extra", "真机身份回读不完整"),
+            ("phone_blank_line", "真机身份回读不完整"),
         ):
             with self.subTest(mode=mode):
                 self.log.write_text("")
@@ -318,33 +447,33 @@ class GuardedDeviceTests(unittest.TestCase):
                 self.assertEqual(["devices", "-l"], self.commands()[0])
 
     def test_verify_cli_consumes_session_and_remains_read_only(self):
-        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "d708dac7"
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
         session = self.phone_session()
         path = self.root / "phone-session.json"; path.write_text(json.dumps(session))
         with contextlib.redirect_stdout(io.StringIO()) as output:
             result = gd.main(["verify", "--session", str(path), "--adb", str(self.fake)])
-        self.assertEqual(0, result); self.assertIn("phone / d708dac7", output.getvalue())
+        self.assertEqual(0, result); self.assertEqual("身份核验通过: phone\n", output.getvalue())
         self.assertFalse(any(c and c[0] in {"install", "uninstall"} or c[:3] == ["shell", "am", "instrument"] for c in self.commands()))
 
     def test_phone_instrument_defaults_to_read_only_rejection(self):
-        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "d708dac7"
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
         self.session = self.phone_session()
         with self.assertRaisesRegex(gd.GuardError, "默认关闭"):
             self.run_instrument()
         self.assertEqual([], self.invocations())
 
     def test_explicit_phone_opt_in_installs_runs_and_cleans_only_new_debug_packages(self):
-        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "d708dac7"
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
         self.session = self.phone_session()
         self.run_instrument(allow_phone_debug_tests=True)
         business = [c for c in self.commands() if c and c[0] in {"install", "uninstall"} or c[:3] == ["shell", "am", "instrument"]]
         self.assertEqual(["install", "install", "instrument", "uninstall", "uninstall"], [c[0] if c[:3] != ["shell", "am", "instrument"] else "instrument" for c in business])
         self.assertEqual([], self.state()["installed"])
         self.assertFalse(self.state()["runner_active"])
-        self.assertEqual("d708dac7", self.session["serial"])
+        self.assertEqual("transport-phone-test", self.session["serial"])
 
     def test_phone_opt_in_still_refuses_preexisting_app_or_test_baseline(self):
-        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "d708dac7"
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
         self.session = self.phone_session()
         for package in ("top.zainzh.rearscreen.debug", "top.zainzh.rearscreen.debug.test"):
             state = self.state(); state["installed"] = [package]; self.state_path.write_text(json.dumps(state))
@@ -355,7 +484,7 @@ class GuardedDeviceTests(unittest.TestCase):
             state["installed"] = []; self.state_path.write_text(json.dumps(state))
 
     def test_phone_api_revalidates_session_before_any_adb_call(self):
-        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "d708dac7"
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
         valid = self.phone_session()
         invalid_sessions = []
         for host in ("0.0.0.0", "example.com"):
@@ -375,7 +504,7 @@ class GuardedDeviceTests(unittest.TestCase):
             self.assertEqual([], self.invocations())
 
     def test_keyboard_interrupt_after_install_cleans_new_packages_and_propagates(self):
-        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "d708dac7"
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
         self.session = self.phone_session()
         real_adb_call = gd.adb_call
 
@@ -392,7 +521,7 @@ class GuardedDeviceTests(unittest.TestCase):
                          [c[1] for c in self.commands() if c[:1] == ["uninstall"]])
 
     def test_keyboard_interrupt_during_each_install_confirms_and_cleans_that_package(self):
-        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "d708dac7"
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
         self.session = self.phone_session()
         real_adb_call = gd.adb_call
         for apk in (self.app, self.test):
@@ -421,7 +550,7 @@ class GuardedDeviceTests(unittest.TestCase):
                                  {c[1] for c in self.commands() if c[:1] == ["uninstall"]})
 
     def test_keyboard_interrupt_with_unknown_install_state_reports_owner_and_preserves_interrupt(self):
-        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "d708dac7"
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
         self.session = self.phone_session()
         real_adb_call = gd.adb_call
         package_queries = 0
@@ -450,7 +579,7 @@ class GuardedDeviceTests(unittest.TestCase):
         self.assertFalse(any(c[:1] == ["uninstall"] for c in self.commands()))
 
     def test_keyboard_interrupt_with_cleanup_failure_remains_interrupt_and_reports_packages(self):
-        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "d708dac7"
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
         self.session = self.phone_session()
         real_adb_call = gd.adb_call
 
@@ -468,7 +597,7 @@ class GuardedDeviceTests(unittest.TestCase):
         self.assertEqual(2, len([c for c in self.commands() if c[:1] == ["uninstall"]]))
 
     def test_baseline_packages_are_never_uninstalled_and_formal_package_is_preserved(self):
-        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "d708dac7"
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
         self.session = self.phone_session()
         for package in ("top.zainzh.rearscreen.debug", "top.zainzh.rearscreen.debug.test"):
             state = self.state(); state["installed"] = [package]; self.state_path.write_text(json.dumps(state))
@@ -482,7 +611,7 @@ class GuardedDeviceTests(unittest.TestCase):
         self.assertNotIn("top.zainzh.rearscreen", [c[1] for c in self.commands() if c[:1] == ["uninstall"]])
 
     def test_phone_opt_in_rejects_formal_apk_package_before_device_calls(self):
-        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "d708dac7"
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
         self.session = self.phone_session()
         os.environ["FAKE_APP_PACKAGE"] = "top.zainzh.rearscreen"
         with self.assertRaisesRegex(gd.GuardError, "调试APK包名"):
@@ -490,7 +619,7 @@ class GuardedDeviceTests(unittest.TestCase):
         self.assertEqual([], self.invocations())
 
     def test_phone_cli_opt_in_flag_is_required_and_passed_through(self):
-        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "d708dac7"
+        os.environ["FAKE_MODE"] = "phone"; os.environ["FAKE_SERIAL"] = "transport-phone-test"
         path = self.root / "phone-session.json"; path.write_text(json.dumps(self.phone_session()))
         base = ["instrument", "--session", str(path), "--adb", str(self.fake), "--aapt", str(self.aapt),
                 "--app-apk", str(self.app), "--test-apk", str(self.test), "--runner", "androidx.test.runner.AndroidJUnitRunner",

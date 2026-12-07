@@ -1,11 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="compat_collecting">正在收集诊断信息…</string>
-    <string name="compat_diagnostics_help">报告含机型、显示与触摸能力、近期兼容错误。\n不含通知内容。建议复现后再分享。</string>
+    <string name="compat_diagnostics_help">报告含机型、显示与触摸能力及已留存的兼容故障。\n不含通知内容。可直接分享这份报告，无需重新复现问题。</string>
     <string name="compat_share">分享诊断报告</string>
     <string name="compat_copy">复制诊断报告</string>
     <string name="compat_summary">机型：%1$s\nAndroid %2$s（API %3$d）\n映桥：%4$s\n背屏编号：%5$s\n投放方式：%6$s</string>
     <string name="compat_not_detected">未识别</string>
     <string name="compat_virtual">虚拟投放</string>
     <string name="compat_direct">直接投放</string>
+    <string name="compat_record_coverage_range">故障记录最多保留 72 小时。本份报告实际覆盖：%1$s 至 %2$s。</string>
+    <string name="compat_record_coverage_empty">最近 72 小时内没有可用的留存故障记录。</string>
+    <string name="compat_record_unobserved_features">尚无故障记录的功能：%1$s。</string>
+    <string name="compat_record_trimmed">较早或超出容量的记录已裁剪。</string>
+    <string name="compat_record_store_unavailable">无法读取本机故障记录。</string>
+    <string name="compat_record_service_unavailable">控制服务快照不可用，已留存的故障记录仍可查看。</string>
+    <string name="compat_capability_details_incomplete">部分控制服务能力信息不可用。</string>
+    <string name="compat_record_feature_cast">投放</string>
+    <string name="compat_record_feature_display">背屏显示</string>
+    <string name="compat_record_feature_charging">充电</string>
+    <string name="compat_record_feature_notification">通知</string>
+    <string name="compat_record_feature_wallpaper">壁纸</string>
+    <string name="compat_record_feature_screenshot">截图</string>
+    <string name="compat_record_feature_recording">录屏</string>
+    <string name="compat_record_feature_mod">模块</string>
+    <string name="compat_record_feature_update">更新</string>
+    <string name="compat_record_feature_privilege">特权访问</string>
+    <string name="compat_record_feature_unknown">其他</string>
 </resources>

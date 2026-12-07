@@ -42,12 +42,19 @@ public class UpdateDownloadUiTest {
     }
 
     @After public void cleanup() {
-        instrumentation.removeMonitor(monitor);
+        if (monitor != null) instrumentation.removeMonitor(monitor);
         instrumentation.runOnMainSync(() -> { if (FixtureUpdateActivity.current != null) FixtureUpdateActivity.current.finish(); });
-        instrumentation.waitForIdleSync(); fixture.delete();
+        instrumentation.waitForIdleSync();
+        if (fixture != null) fixture.delete();
     }
 
     FixtureUpdateActivity launch(boolean slow, boolean permissionAllowed, boolean failFirst, boolean badHash) throws Exception {
+        FixtureUpdateActivity activity = launchWithoutUiWait(slow, permissionAllowed, failFirst, badHash);
+        waitText(R.string.ui_download_update);
+        return activity;
+    }
+
+    FixtureUpdateActivity launchWithoutUiWait(boolean slow, boolean permissionAllowed, boolean failFirst, boolean badHash) throws Exception {
         byte[] bytes = Files.readAllBytes(fixture.toPath());
         String[] installed = BuildConfig.VERSION_NAME.split("-")[0].split("\\.");
         String versionName = installed[0] + "." + installed[1] + "." + (Integer.parseInt(installed[2]) + 1);
@@ -60,9 +67,7 @@ public class UpdateDownloadUiTest {
                 .putExtra(FixtureUpdateActivity.EXTRA_MANIFEST, data.toJson())
                 .putExtra("fixture_file", fixture.getAbsolutePath()).putExtra("fixture_slow", slow)
                 .putExtra("fixture_permission", permissionAllowed).putExtra("fixture_fail_first", failFirst);
-        FixtureUpdateActivity activity = (FixtureUpdateActivity) instrumentation.startActivitySync(intent);
-        waitText(R.string.ui_download_update);
-        return activity;
+        return (FixtureUpdateActivity) instrumentation.startActivitySync(intent);
     }
 
     void waitFor(java.util.function.BooleanSupplier condition) throws Exception {

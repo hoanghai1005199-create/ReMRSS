@@ -40,12 +40,16 @@ internal fun RearCameraAreaSettings(virtual: Boolean, recoverVirtual: () -> Unit
     AppToggle(stringResource(R.string.camera_gap_battery_title),
         cameraAreaSummary(if (canUseBattery) R.string.camera_gap_battery_summary else R.string.camera_gap_battery_unavailable,
             profile.takeIf { canUseBattery }), battery, enabled = canUseBattery,
-        onChange = { RearCameraGapPreferences.setEnabled(context, it) })
+        onChange = {
+            RearCameraGapPreferences.setEnabledWithDiagnostics(context, it, device, virtual)
+        })
     AppDivider()
     AppToggle(stringResource(R.string.camera_status_title),
         cameraAreaSummary(if (canUseStatus) R.string.camera_status_summary else R.string.camera_status_unavailable,
             profile.takeIf { canUseStatus }), status, enabled = canUseStatus,
-        onChange = { RearCameraGapPreferences.setStatusEnabled(context, it) })
+        onChange = {
+            RearCameraGapPreferences.setStatusEnabledWithDiagnostics(context, it, device, virtual)
+        })
     if (!virtual && ((battery && canUseBattery) || (status && canUseStatus))) {
         SettingRecoveryLine(SettingRecovery(stringResource(R.string.setting_camera_virtual_only),
             stringResource(R.string.setting_enable_virtual), Runnable(recoverVirtual)),

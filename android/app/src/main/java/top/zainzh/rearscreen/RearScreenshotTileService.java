@@ -43,6 +43,7 @@ public class RearScreenshotTileService extends TileService {
                 if (TilePermissionPrompt.needsConnection(this)) return;
                 Intent intent = new Intent(this, UriCommandService.class)
                         .setData(Uri.parse(BuildConfig.URI_SCHEME + "://screenshot"))
+                        .putExtra(UriCommandService.EXTRA_SCREENSHOT_TILE, true)
                         .putExtra("fromQuickSettings", true);
                 startForegroundService(intent);
             } catch (RuntimeException e) {

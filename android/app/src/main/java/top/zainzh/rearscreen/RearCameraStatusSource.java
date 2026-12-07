@@ -110,7 +110,7 @@ final class RearCameraStatusSource implements AutoCloseable {
                     snapshot = RearWeatherSnapshot.parse(data.optString("temperature", null), data.optString("weather_type", null),
                             data.optString("publish_time", null), data.optString("temperature_unit", null));
                     if (BuildConfig.DEBUG) android.util.Log.i("RearCameraStatusProbe", "shizuku_weather=" + (snapshot != null));
-                } catch (Exception ignored) { }
+                } catch (Exception ignored) { /* Fallback failure is not a display capability failure. */ }
             }
             RearWeatherSnapshot result = snapshot;
             main.post(() -> {

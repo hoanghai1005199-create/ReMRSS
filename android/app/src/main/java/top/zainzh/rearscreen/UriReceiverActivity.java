@@ -28,6 +28,9 @@ import android.util.Log;
  */
 public class UriReceiverActivity extends Activity {
     private static final String TAG = "UriReceiverActivity";
+
+    /** Only an app-private tile trampoline may attribute a command to the trusted tile. */
+    protected boolean isTrustedCastTileRoute() { return false; }
     
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -69,6 +72,8 @@ public class UriReceiverActivity extends Activity {
                 Intent serviceIntent = new Intent(this, UriCommandService.class);
                 serviceIntent.setData(uri);
                 serviceIntent.putExtra("fromQuickSettings", intent.getBooleanExtra("fromQuickSettings", false));
+                if (isTrustedCastTileRoute() && ("switch".equals(uri.getHost()) || "return".equals(uri.getHost())))
+                    serviceIntent.putExtra(UriCommandService.EXTRA_CAST_TILE, true);
                 startForegroundService(serviceIntent);
                 
                 Log.d(TAG, "✓ 已转发到UriCommandService");

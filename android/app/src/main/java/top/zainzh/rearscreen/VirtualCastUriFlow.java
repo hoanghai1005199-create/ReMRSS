@@ -21,45 +21,75 @@ final class VirtualCastUriFlow {
 
     static boolean isPhysicalCastActive() { return RearScreenKeeperService.isPhysicalCastRunning(); }
 
+    /** Existing internal callers keep their original behavior without acquiring a report operation. */
     static boolean handle(Context context, ITaskService remote, Uri uri) {
+        return handle(context, remote, uri, null, null);
+    }
+
+    static boolean handle(Context context, ITaskService remote, Uri uri, String operationId,
+            FailureDiagnostics.Entry entry) {
         if (!("switch".equals(uri.getHost()) || "return".equals(uri.getHost()))) return false;
         try {
             JSONObject before = new JSONObject(remote.getRearVirtualCastStatus());
             if ("return".equals(uri.getHost())) {
                 Log.i(TAG, "cast_dispatch mode=virtual action=return state=" + before.optString("state", "unknown"));
-                return stop(context, remote, uri, before);
+                return stop(context, remote, uri, before, operationId, entry);
             }
             if ("starting".equals(before.optString("state"))) {
                 Log.i(TAG, "cast_gate mode=virtual stage=session state=" + before.optString("state") + " result=busy");
                 toast(context, "虚拟背屏已在投放，请先停止当前投放");
+                record(context, operationId, entry, FailureDiagnostics.Stage.PREPARE,
+                        FailureDiagnostics.Outcome.REJECTED, FailureDiagnostics.Reason.RESOURCE_BUSY,
+                        FailureDiagnostics.CastMode.VIRTUAL);
                 return true;
             }
             if ("running".equals(before.optString("state"))) {
                 Log.i(TAG, "cast_gate mode=virtual stage=session result=busy");
                 toast(context, "虚拟背屏已在投放，请先停止当前投放");
+                record(context, operationId, entry, FailureDiagnostics.Stage.PREPARE,
+                        FailureDiagnostics.Outcome.REJECTED, FailureDiagnostics.Reason.RESOURCE_BUSY,
+                        FailureDiagnostics.CastMode.VIRTUAL);
                 return true;
             }
             if (isPhysicalCastActive()) {
                 toast(context, "请先停止当前投放，再开始新的投放");
+                record(context, operationId, entry, FailureDiagnostics.Stage.PREPARE,
+                        FailureDiagnostics.Outcome.REJECTED, FailureDiagnostics.Reason.RESOURCE_BUSY,
+                        FailureDiagnostics.CastMode.VIRTUAL);
                 return true;
             }
             if (!RearCastMode.useVirtual(context)) {
                 // The retired physical input comparison must not leak into normal direct casting.
                 RearInputProxySession.setEnabled(context, false);
                 Log.i(TAG, "cast_dispatch mode=physical action=switch source=virtual_uri_router");
+                record(context, operationId, entry, FailureDiagnostics.Stage.PREPARE,
+                        FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN,
+                        FailureDiagnostics.CastMode.DIRECT);
                 return false;
             }
             Log.i(TAG, "cast_dispatch mode=virtual action=switch");
             VirtualCastRequest.rotation(uri.getQueryParameter("rotation"));
             int density = VirtualCastRequest.density(uri.getQueryParameter("dpi"));
             finishOldHost(remote, before);
-            RearDisplayCastOccupancy.Result occupancy = RearDisplayCastOccupancy.query(
-                    remote, context.getPackageName(), RearDisplay.requireId());
+            RearDisplayCastOccupancy.Result occupancy;
+            try {
+                occupancy = RearDisplayCastOccupancy.query(remote, context.getPackageName(), RearDisplay.requireId());
+            } catch (Exception unavailable) {
+                recordOccupancyUnavailable(context, operationId, entry, FailureDiagnostics.CastMode.VIRTUAL);
+                throw unavailable;
+            }
             Log.i(TAG, "cast_gate mode=virtual stage=entry disposition=" + occupancy.disposition
                     + " hidden_tasks=" + occupancy.hiddenTasks + " result=" + (occupancy.allowed() ? "allow" : "busy"));
-            if (!occupancy.allowed())
+            if (!occupancy.allowed()) {
+                recordOccupancyGate(context, operationId, entry, FailureDiagnostics.CastMode.VIRTUAL, occupancy);
                 throw new IllegalStateException("背屏已有其他应用，请先停止投放");
-            if (isPhysicalCastActive()) throw new IllegalStateException("请先停止上一轮投放");
+            }
+            if (isPhysicalCastActive()) {
+                record(context, operationId, entry, FailureDiagnostics.Stage.PREPARE,
+                        FailureDiagnostics.Outcome.REJECTED, FailureDiagnostics.Reason.RESOURCE_BUSY,
+                        FailureDiagnostics.CastMode.VIRTUAL);
+                throw new IllegalStateException("请先停止上一轮投放");
+            }
             String targetPackage, launchComponent = null;
             int task;
             if (VirtualCastRequest.yes(uri.getQueryParameter("current"))) {
@@ -99,11 +129,17 @@ final class VirtualCastUriFlow {
                 if (targetPackage.equals(state.optString("package")) && !state.optString("id").equals(before.optString("id"))) {
                     if ("running".equals(state.optString("state"))) {
                         RearAnimationManager.projectionStarted(context);
+                        record(context, operationId, entry, FailureDiagnostics.Stage.RENDER,
+                                FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN,
+                                FailureDiagnostics.CastMode.VIRTUAL);
                         Log.i(TAG, "cast_stage mode=virtual target=owned_display status=running result=committed");
                         toast(context, "已投放到虚拟背屏");
                         return true;
                     }
                     if ("stopped".equals(state.optString("state"))) {
+                        record(context, operationId, entry, FailureDiagnostics.Stage.START,
+                                FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE,
+                                FailureDiagnostics.CastMode.VIRTUAL);
                         Log.i(TAG, "cast_stage mode=virtual target=owned_display status=stopped result=not_committed");
                         throw new IllegalStateException(state.optString("reason"));
                     }
@@ -113,6 +149,9 @@ final class VirtualCastUriFlow {
             // Finish only the host we just requested; its queued start then scoped stop releases resources.
             remote.executeShellCommand("am start --display " + RearDisplay.requireId() + " -n " + context.getPackageName() + "/" + HOST + " --ez stop true");
             Log.i(TAG, "cast_stage mode=virtual target=owned_display status=timeout result=cancel_requested");
+            record(context, operationId, entry, FailureDiagnostics.Stage.START,
+                    FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.TIMEOUT,
+                    FailureDiagnostics.CastMode.VIRTUAL);
             throw new IllegalStateException("虚拟背屏启动超时，已取消");
         } catch (Exception e) {
             Log.e(TAG, "cast_result mode=" + (RearCastMode.useVirtual(context) ? "virtual" : "physical")
@@ -129,7 +168,8 @@ final class VirtualCastUriFlow {
         Log.i(TAG, "cast_target mode=virtual kind=main_foreground result=unresolved reason=" + result.reason);
         throw new IllegalStateException("无法确认当前主屏应用，请回到目标应用后重试");
     }
-    private static boolean stop(Context context, ITaskService remote, Uri uri, JSONObject state) throws Exception {
+    private static boolean stop(Context context, ITaskService remote, Uri uri, JSONObject state,
+            String operationId, FailureDiagnostics.Entry entry) throws Exception {
         if (!("running".equals(state.optString("state")) || "starting".equals(state.optString("state")))) {
             String physicalTask = RearScreenKeeperService.physicalCastTask();
             boolean keeperOwnsTask = physicalTask != null;
@@ -140,6 +180,9 @@ final class VirtualCastUriFlow {
                 // This receiver is exported; query parameters cannot authorize teardown of a
                 // controlled physical owner. Recovery is available only through its private,
                 // generation-bound Keeper notification action.
+                record(context, operationId, entry, FailureDiagnostics.Stage.STOP,
+                        FailureDiagnostics.Outcome.REJECTED, FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE,
+                        FailureDiagnostics.CastMode.DIRECT);
                 throw new IllegalStateException(context.getString(R.string.ui_direct_cast_return_notification));
             }
             if (physicalTask != null) {
@@ -150,13 +193,26 @@ final class VirtualCastUriFlow {
                 boolean launcherDisabled = taskId > 0 && (keeperOwnsTask ||
                         LegacyDisplayOccupancy.physicalProjectionLauncherDisabled(
                                 context, taskId, RearDisplay.requireId()));
-                return stopDirect(context, remote, uri, physicalTask, keeperOwnsTask, launcherDisabled, ownerGeneration);
+                return stopDirect(context, remote, uri, physicalTask, keeperOwnsTask, launcherDisabled,
+                        ownerGeneration, operationId, entry);
             }
-            if (LegacyDisplayOccupancy.hasPhysicalProjection(context, remote, RearDisplay.requireId()))
+            if (LegacyDisplayOccupancy.hasPhysicalProjection(context, remote, RearDisplay.requireId())) {
+                record(context, operationId, entry, FailureDiagnostics.Stage.STOP,
+                        FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.OCCUPANCY_UNKNOWN,
+                        FailureDiagnostics.CastMode.DIRECT);
                 throw new IllegalStateException("无法确认直接投放归属，请稍后重试");
+            }
             String rear = remote.getForegroundAppOnDisplay(RearDisplay.requireId());
-            if (rear != null && !rear.startsWith("com.xiaomi.subscreencenter:") && !rear.startsWith(context.getPackageName() + ":")) return false;
+            if (rear != null && !rear.startsWith("com.xiaomi.subscreencenter:") && !rear.startsWith(context.getPackageName() + ":")) {
+                record(context, operationId, entry, FailureDiagnostics.Stage.STOP,
+                        FailureDiagnostics.Outcome.SKIPPED, FailureDiagnostics.Reason.UNKNOWN,
+                        FailureDiagnostics.CastMode.DIRECT);
+                return false;
+            }
             Log.i(TAG, "return_noop");
+            record(context, operationId, entry, FailureDiagnostics.Stage.STOP,
+                    FailureDiagnostics.Outcome.SKIPPED, FailureDiagnostics.Reason.UNKNOWN,
+                    FailureDiagnostics.CastMode.DIRECT);
             return true;
         }
         String foreground = remote.getForegroundAppOnDisplay(state.getInt("display"));
@@ -169,19 +225,54 @@ final class VirtualCastUriFlow {
                 uri.getQueryParameter("packageName"), state.getInt("task"), frontTask, pkg, frontPackage)) {
             Log.i(TAG, "return_ignored selector_mismatch id=" + state.getString("id"));
             toast(context, "指定应用不在当前虚拟背屏投放中");
+            record(context, operationId, entry, FailureDiagnostics.Stage.STOP,
+                    FailureDiagnostics.Outcome.SKIPPED, FailureDiagnostics.Reason.VALIDATION_FAILED,
+                    FailureDiagnostics.CastMode.VIRTUAL);
             return true;
         }
         String id = state.getString("id");
         remote.stopRearVirtualCast(id);
+        boolean stopConfirmed = false;
+        try {
+            JSONObject terminal = new JSONObject(remote.getRearVirtualCastStatus());
+            stopConfirmed = id.equals(terminal.optString("id")) && "stopped".equals(terminal.optString("state"))
+                    && !terminal.optBoolean("outputAvailable", true);
+        } catch (Exception unavailable) {
+            Log.i(TAG, "virtual_return_readback_unavailable");
+        }
         finishOldHost(remote, state);
         // Keeper teardown also uses this ID, so a late callback cannot stop a newer cast.
         RearScreenKeeperService.stopVirtualSession(id);
+        record(context, operationId, entry, FailureDiagnostics.Stage.STOP,
+                stopConfirmed ? FailureDiagnostics.Outcome.COMPLETED : FailureDiagnostics.Outcome.UNCONFIRMED,
+                FailureDiagnostics.Reason.UNKNOWN, FailureDiagnostics.CastMode.VIRTUAL);
         Log.i(TAG, "return_stopped id=" + id);
         toast(context, "投放已停止，应用已返回主屏");
         return true;
     }
+
+    private static void record(Context context, String operationId, FailureDiagnostics.Entry entry,
+            FailureDiagnostics.Stage stage, FailureDiagnostics.Outcome outcome,
+            FailureDiagnostics.Reason reason, FailureDiagnostics.CastMode actualMode) {
+        if (operationId != null && entry != null)
+            CastFailureDiagnostics.record(context, operationId, entry, stage, outcome, reason,
+                    null, actualMode);
+    }
+
+    private static void recordOccupancyGate(Context context, String operationId, FailureDiagnostics.Entry entry,
+            FailureDiagnostics.CastMode actualMode, RearDisplayCastOccupancy.Result occupancy) {
+        if (operationId != null && entry != null)
+            CastFailureDiagnostics.recordOccupancyGate(context, operationId, entry, null, actualMode, occupancy);
+    }
+
+    private static void recordOccupancyUnavailable(Context context, String operationId,
+            FailureDiagnostics.Entry entry, FailureDiagnostics.CastMode actualMode) {
+        if (operationId != null && entry != null)
+            CastFailureDiagnostics.recordOccupancyUnavailable(context, operationId, entry, null, actualMode);
+    }
     private static boolean stopDirect(Context context, ITaskService remote, Uri uri, String physicalTask,
-                                      boolean keeperOwnsTask, boolean launcherDisabled, long ownerGeneration) throws Exception {
+                                      boolean keeperOwnsTask, boolean launcherDisabled, long ownerGeneration,
+                                      String operationId, FailureDiagnostics.Entry entry) throws Exception {
         String[] parts = physicalTask.split(":");
         if (parts.length != 2) throw new IllegalStateException("直接投放任务信息无效");
         String pkg = parts[0]; int task = Integer.parseInt(parts[1]);
@@ -220,6 +311,38 @@ final class VirtualCastUriFlow {
                         LegacyDisplayOccupancy.clearPhysicalProjection(context, taskId, RearDisplay.requireId(), generation);
                     }
                 });
+        switch (result) {
+            case STOPPED:
+                record(context, operationId, entry, FailureDiagnostics.Stage.STOP,
+                        FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN,
+                        FailureDiagnostics.CastMode.DIRECT);
+                break;
+            case MOVE_FAILED:
+                record(context, operationId, entry, FailureDiagnostics.Stage.STOP,
+                        FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE,
+                        FailureDiagnostics.CastMode.DIRECT);
+                break;
+            case RESTORE_FAILED:
+                record(context, operationId, entry, FailureDiagnostics.Stage.RESTORE,
+                        FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE,
+                        FailureDiagnostics.CastMode.DIRECT);
+                break;
+            case STOP_FAILED:
+                record(context, operationId, entry, FailureDiagnostics.Stage.STOP,
+                        FailureDiagnostics.Outcome.PARTIAL, FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE,
+                        FailureDiagnostics.CastMode.DIRECT);
+                break;
+            case INDETERMINATE:
+                record(context, operationId, entry, FailureDiagnostics.Stage.RESTORE,
+                        FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.OCCUPANCY_UNKNOWN,
+                        FailureDiagnostics.CastMode.DIRECT);
+                break;
+            default:
+                record(context, operationId, entry, FailureDiagnostics.Stage.STOP,
+                        FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN,
+                        FailureDiagnostics.CastMode.DIRECT);
+                break;
+        }
         if (result == PhysicalCastReturnFlow.Result.MOVE_FAILED)
             throw new IllegalStateException("直接投放任务未能返回主屏");
         if (result == PhysicalCastReturnFlow.Result.RESTORE_FAILED)

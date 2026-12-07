@@ -220,10 +220,11 @@ class AiRearWallpaperArchiveTest {
         for (entries in listOf(originalEntries - "var_config.xml", originalEntries - "assets/ai/ai.mp4",
             originalEntries + ("remrss_ai/icon-0.png" to byteArrayOf(0)))) {
             val out = ByteArrayOutputStream()
-            assertThrows(IOException::class.java) {
+            val rejection = assertThrows(AiRearWallpaperArchive.UnsupportedFormat::class.java) {
                 AiRearWallpaperArchive.write(carrier(entries), out, viewport, apps, lookup,
                     AiRearWallpaperArchive.Badge("全部应用"), null, action)
             }
+            assertTrue(FailureDiagnostics.unsupportedWallpaperFormat(rejection) === rejection)
             assertEquals(0, out.size())
         }
     }

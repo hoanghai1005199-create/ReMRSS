@@ -84,6 +84,7 @@ import top.zainzh.rearscreen.AppDialogDecisionContent
 import top.zainzh.rearscreen.AppDivider
 import top.zainzh.rearscreen.AppNavigationChevron
 import top.zainzh.rearscreen.AiRearModWallpaperRecovery
+import top.zainzh.rearscreen.FailureDiagnostics
 import top.zainzh.rearscreen.AiRearWallpaperBinding
 import top.zainzh.rearscreen.AiRearWallpaperEditorActivity
 import top.zainzh.rearscreen.AiRearWallpaperInstallations
@@ -233,6 +234,7 @@ internal class ModSettingsPage(
     private var communityDownload: Job? = null
     private val communityList = savedState.listState("mod_community_list")
     private var pending by mutableStateOf<VerifiedModPackage?>(null)
+    private var pendingOperationId: String? = null
     private var working by mutableStateOf(false)
     private var installing by mutableStateOf(false)
     private var installError by mutableStateOf("")
@@ -541,15 +543,21 @@ internal class ModSettingsPage(
 
     private fun downloadCommunityMod(entry: CommunityMod) {
         if (!canChoosePackage) return
+        val operationId = ModOperationDiagnostics.newOperationId()
         communityDownloadError = null
         communityDownloading = entry.id
         communityDownload = scope.launch {
             try {
                 val (bytes, candidate) = withContext(Dispatchers.IO) { communityCatalog.review(entry) }
-                stageReview(bytes, candidate)
+                stageReview(bytes, candidate, operationId = operationId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                if (failure is ModPackageException) {
+                    ModOperationDiagnostics.record(activity, operationId,
+                        FailureDiagnostics.Stage.MOD_PACKAGE_VERIFY, FailureDiagnostics.Outcome.REJECTED,
+                        ModOperationDiagnostics.packageFailure(failure))
+                }
                 communityDownloadError = entry.id
             } finally {
                 if (communityDownload === coroutineContext[Job]) {
@@ -1233,17 +1241,18 @@ internal class ModSettingsPage(
         working = true
         importError = null
         if (detailOrigin != null) detailFeedback = null
+        val operationId = ModOperationDiagnostics.newOperationId()
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     contentResolver.openInputStream(uri).use { input -> requireNotNull(input) { "无法打开 ZIP" }; readBounded(input, ModPackageReader.MAX_ZIP_BYTES) }
-                    .let { bytes -> bytes to ModPackageReader.read(bytes.inputStream()) }
+                    .let { bytes -> bytes to ModOperationDiagnostics.verifyPackage(activity, bytes, operationId) }
                 }
             }
             working = false
-            result.onSuccess { (bytes, pkg) -> stageReview(bytes, pkg, fromZip = true) }
-                .onFailure {
-                    android.util.Log.w("ModSettings", "Invalid imported Mod archive", it)
+            result.onSuccess { (bytes, pkg) -> stageReview(bytes, pkg, fromZip = true, operationId = operationId) }
+                .onFailure { failure ->
+                    android.util.Log.w("ModSettings", "Invalid imported Mod archive", failure)
                     val message = getString(R.string.mod_import_invalid)
                     if (detailOrigin == null) importError = message
                     else reportDetailFeedback(detailOrigin, message, failed = true)
@@ -1253,14 +1262,25 @@ internal class ModSettingsPage(
 
     private var stagedArchive by mutableStateOf<ByteArray?>(null)
 
-    private fun stageReview(bytes: ByteArray, candidate: VerifiedModPackage, fromZip: Boolean = false) {
+    private fun stageReview(
+        bytes: ByteArray,
+        candidate: VerifiedModPackage,
+        fromZip: Boolean = false,
+        operationId: String = ModOperationDiagnostics.newOperationId(),
+    ) {
         reviewFromZip = fromZip
         stagedArchive = bytes
+        pendingOperationId = operationId
         pending = candidate
     }
 
-    private fun dismissInstall() {
+    private fun dismissInstall(recordSkipped: Boolean = true) {
+        if (recordSkipped) pendingOperationId?.let { operationId ->
+            ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_AUTHORIZATION,
+                FailureDiagnostics.Outcome.SKIPPED)
+        }
         pending = null
+        pendingOperationId = null
         reviewFromZip = false
         stagedArchive = null
         installError = ""
@@ -1269,22 +1289,30 @@ internal class ModSettingsPage(
     private fun install(pkg: VerifiedModPackage, optional: Set<String>) {
         if (working) return
         val archive = stagedArchive ?: run { pending = null; return }
+        val operationId = pendingOperationId ?: ModOperationDiagnostics.newOperationId()
+        pendingOperationId = operationId
+        ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_AUTHORIZATION,
+            FailureDiagnostics.Outcome.COMPLETED)
+        ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_INSTALL,
+            FailureDiagnostics.Outcome.UNCONFIRMED)
         val selected = optional + pkg.requiredCapabilities.map { it.name }
         working = true
         installing = true
         installError = ""
         val old = ModPackageStore.installed(this, pkg.id)
-        if (old == null) commitInstall(pkg, archive, selected, null)
+        if (old == null) commitInstall(pkg, archive, selected, null, operationId)
         else ModBrokerProvider.get(this).beginPackageReplacement(old.id, mainExecutor) { drained, reason ->
             if (!drained) {
+                ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_INSTALL,
+                    FailureDiagnostics.Outcome.UNCONFIRMED)
                 working = false
                 installing = false
                 installError = reason ?: getString(R.string.mod_update_unsafe)
-            } else commitInstall(pkg, archive, selected, old)
+            } else commitInstall(pkg, archive, selected, old, operationId)
         }
     }
 
-    private fun commitInstall(pkg: VerifiedModPackage, archive: ByteArray, selected: Set<String>, old: InstalledMod?) {
+    private fun commitInstall(pkg: VerifiedModPackage, archive: ByteArray, selected: Set<String>, old: InstalledMod?, operationId: String) {
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1308,9 +1336,11 @@ internal class ModSettingsPage(
                 if (!closeUnconfirmed) ModBrokerProvider.get(activity).finishPackageReplacement(old.id, result.isSuccess)
             }
             result.onSuccess {
+                ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_INSTALL,
+                    FailureDiagnostics.Outcome.COMPLETED)
                 val fromZip = reviewFromZip
                 refreshInstalledMods()
-                dismissInstall()
+                dismissInstall(recordSkipped = false)
                 working = false
                 installing = false
                 if (fromZip) {
@@ -1326,17 +1356,30 @@ internal class ModSettingsPage(
                     else -> R.string.mod_updated_feedback
                 }
                 Toast.makeText(activity, getString(message, it.name), Toast.LENGTH_SHORT).show()
-            }.onFailure {
+            }.onFailure { failure ->
+                ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_INSTALL,
+                    FailureDiagnostics.Outcome.FAILED,
+                    ModOperationDiagnostics.installFailure(failure, old?.authorFingerprint?.let { it != pkg.authorFingerprint } == true))
                 working = false
                 installing = false
-                installError = it.message ?: getString(R.string.mod_install_failed)
+                installError = failure.message ?: getString(R.string.mod_install_failed)
             }
         }
     }
 
     private fun changeEnabled(mod: InstalledMod, enabled: Boolean, fromDetail: Boolean = false, after: (() -> Unit)? = null) {
         if (working || closed || inventoryRefreshing) return
-        if (enabled) enableBlock(mod)?.let { reason -> guideModReview(mod, reason); return }
+        if (enabled) enableBlock(mod)?.let { reason ->
+            ModOperationDiagnostics.record(activity, ModOperationDiagnostics.newOperationId(),
+                FailureDiagnostics.Stage.MOD_AUTHORIZATION, FailureDiagnostics.Outcome.REJECTED,
+                FailureDiagnostics.Reason.MOD_PERMISSION_REJECTED)
+            guideModReview(mod, reason)
+            return
+        }
+        val operationId = ModOperationDiagnostics.newOperationId()
+        ModOperationDiagnostics.record(activity, operationId,
+            if (enabled) FailureDiagnostics.Stage.MOD_AUTHORIZATION else FailureDiagnostics.Stage.MOD_EXIT,
+            FailureDiagnostics.Outcome.UNCONFIRMED)
         working = true
         if (fromDetail) detailFeedback = null else rowFeedback = null
         scope.launch(Dispatchers.IO) {
@@ -1346,6 +1389,10 @@ internal class ModSettingsPage(
                 cleanupRequested
             }
                 .onSuccess { cleanupRequested -> withContext(Dispatchers.Main) {
+                    ModOperationDiagnostics.record(activity, operationId,
+                        if (enabled) FailureDiagnostics.Stage.MOD_AUTHORIZATION else FailureDiagnostics.Stage.MOD_EXIT,
+                        if (enabled) FailureDiagnostics.Outcome.COMPLETED else FailureDiagnostics.Outcome.UNCONFIRMED,
+                        FailureDiagnostics.Reason.UNKNOWN)
                     refreshInstalledMods()
                     if (!cleanupRequested) {
                         val message = getString(R.string.mod_disable_cleanup_unconfirmed)
@@ -1356,6 +1403,9 @@ internal class ModSettingsPage(
                     if (!closed) after?.invoke()
                 } }
                 .onFailure { withContext(Dispatchers.Main) {
+                    ModOperationDiagnostics.record(activity, operationId,
+                        if (enabled) FailureDiagnostics.Stage.MOD_AUTHORIZATION else FailureDiagnostics.Stage.MOD_EXIT,
+                        FailureDiagnostics.Outcome.FAILED)
                     refreshInstalledMods()
                     working = false
                     val message = it.message ?: getString(R.string.mod_status_update_failed)
@@ -1368,6 +1418,9 @@ internal class ModSettingsPage(
     private fun changeGrant(mod: InstalledMod, capability: ModCapability, enabled: Boolean, after: (() -> Unit)? = null) {
         if (working || closed || inventoryRefreshing) return
         working = true
+        val operationId = ModOperationDiagnostics.newOperationId()
+        ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_AUTHORIZATION,
+            FailureDiagnostics.Outcome.UNCONFIRMED)
         val fromDetail = visibleDetailId == mod.id
         if (fromDetail) {
             detailFeedback = null
@@ -1385,12 +1438,17 @@ internal class ModSettingsPage(
                 cleanupRequested
             }
                 .onSuccess { cleanupRequested -> withContext(Dispatchers.Main) {
+                    ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_AUTHORIZATION,
+                        if (enabled || cleanupRequested) FailureDiagnostics.Outcome.COMPLETED else FailureDiagnostics.Outcome.UNCONFIRMED,
+                        FailureDiagnostics.Reason.UNKNOWN)
                     refreshInstalledMods()
                     if (!cleanupRequested) report(getString(R.string.mod_grant_cleanup_unconfirmed), failed = true)
                     working = false
                     if (!closed) after?.invoke()
                 } }
                 .onFailure { withContext(Dispatchers.Main) {
+                    ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_AUTHORIZATION,
+                        FailureDiagnostics.Outcome.FAILED)
                     refreshInstalledMods()
                     working = false
                     report(it.message ?: getString(R.string.mod_grant_update_failed), failed = true)
@@ -1409,14 +1467,21 @@ internal class ModSettingsPage(
 
     private fun uninstall(mod: InstalledMod) {
         if (working) return
+        val operationId = ModOperationDiagnostics.newOperationId()
+        ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_UNINSTALL,
+            FailureDiagnostics.Outcome.UNCONFIRMED)
         working = true
         scope.launch(Dispatchers.IO) {
           try {
             val restored = try {
                 AiRearModWallpaperRecovery.restoreBeforeUninstall(activity, mod.id)
             } catch (cancelled: CancellationException) {
+                ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_UNINSTALL,
+                    FailureDiagnostics.Outcome.UNCONFIRMED)
                 throw cancelled
             } catch (failure: Exception) {
+                ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_UNINSTALL,
+                    FailureDiagnostics.Outcome.REJECTED, FailureDiagnostics.Reason.MOD_UNINSTALL_BLOCKED)
                 withContext(Dispatchers.Main) {
                     refreshInstalledMods()
                     val message = if (failure.message == getString(R.string.ai_rear_uninstall_connect))
@@ -1428,6 +1493,8 @@ internal class ModSettingsPage(
             }
             val disabled = runCatching { ModPackageStore.setEnabled(activity, mod.id, false) }
             if (disabled.isFailure) {
+                ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_UNINSTALL,
+                    FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.MOD_UNINSTALL_FAILED)
                 withContext(Dispatchers.Main) {
                     reportDetailFeedback(mod.id, disabled.exceptionOrNull()?.message ?: getString(R.string.mod_disable_failed), failed = true)
                 }
@@ -1440,6 +1507,8 @@ internal class ModSettingsPage(
                 top.zainzh.rearscreen.platform.revokeModControlledCastOwner(activity, sessionOwner(mod))
             }.getOrNull()
             if (!workerDrained || castCleanup?.let { it.authorizationRevoked && it.cleanupRequested } != true) {
+                ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_UNINSTALL,
+                    FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.MOD_UNINSTALL_FAILED)
                 withContext(Dispatchers.Main) {
                     reportDetailFeedback(mod.id, getString(R.string.mod_uninstall_cleanup_unconfirmed), failed = true)
                 }
@@ -1448,11 +1517,15 @@ internal class ModSettingsPage(
             runCatching { top.zainzh.rearscreen.platform.RearCapabilityCore.get(activity).displaySessions.closeOwnerSessions(sessionOwner(mod), top.zainzh.rearscreen.platform.SceneCloseReason.OWNER_REVOKED) }
             val removal = runCatching { ModPackageStore.uninstall(activity, mod.id) }
             if (removal.isSuccess) withContext(Dispatchers.Main) {
+                ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_UNINSTALL,
+                    FailureDiagnostics.Outcome.COMPLETED)
                 refreshInstalledMods()
                 val message = if (restored > 0) getString(R.string.ai_rear_mod_uninstalled, mod.name)
                     else getString(R.string.mod_uninstalled_feedback, mod.name)
                 Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
             } else withContext(Dispatchers.Main) {
+                ModOperationDiagnostics.record(activity, operationId, FailureDiagnostics.Stage.MOD_UNINSTALL,
+                    FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.MOD_UNINSTALL_FAILED)
                 refreshInstalledMods()
                 reportDetailFeedback(mod.id, removal.exceptionOrNull()?.message ?: getString(R.string.mod_uninstall_failed), failed = true)
             }

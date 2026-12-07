@@ -61,7 +61,11 @@ python3 tools/guarded_device.py instrument \
   --class top.zainzh.rearscreen.DeviceIsolationSmokeTest
 ```
 
-session 必须明确给出 `schema_version: 1`、`server: {host, port}`、`serial` 和 `target: {kind, expected_device, expected_model}`。模拟器再提供 `avd_name`；真机的 `expected_serial` 由设备操作负责人在私有 session 中填写，且必须匹配工具允许的固定真机。只接受 loopback 私有端口（不是 5037/15001）及唯一 `device` 状态目标；模拟器需为名以 `remrss-root-` 开头的 root 专用 AVD，且身份、QEMU 标记和 AVD 名均匹配。
+session 必须明确给出 `schema_version: 1`、`server: {host, port}`、ADB transport 用的 `serial` 和 `target: {kind, expected_device, expected_model}`；真机还必须提供 `target.expected_serial`。模拟器再提供 `avd_name`；真机可保留 `target` 中其他 session 元数据，但三项身份必须匹配下面的本机信任根。
+
+真机身份信任根固定为 `~/.config/remrss/phone-identity.json`：UTF-8 JSON 只含 `expected_device`、`expected_model`、`expected_serial` 三个非空字符串。POSIX 上文件必须属于当前用户且权限为 `0600`。设备操作负责人在本机私下创建此文件，不提交、不转发。真机设备三项实际回读必须与配置完全匹配；ADB transport `serial` 可以不同于硬件 `expected_serial`。session 和命令行不能更换信任根。
+
+只接受 loopback 私有端口（不是 5037/15001）及唯一 `device` 状态目标；模拟器需为名以 `remrss-root-` 开头的 root 专用 AVD，且身份、QEMU 标记和 AVD 名均匹配。
 
 `instrument --class` 必须显式指定一个 `top.zainzh.rearscreen` 下的测试类，可追加单个 `#method`；拒绝多类、其他 namespace 与 shell 元字符。APK manifest 中的 instrumentation runner 及 targetPackage 必须匹配同一组 app/test APK。应用包可为 `.debug` 或 `.rootdebug`，不强制 debuggable；示例中的 `DeviceIsolationSmokeTest` 断言 `.debug` namespace，使用 `:app:assembleDebug` 构建。入口拒绝覆盖预先存在的包；测试退出后只清理本轮新装的调试与测试 APK，不回滚其他设备状态，也不限制 instrumentation 本身执行的操作。
 
