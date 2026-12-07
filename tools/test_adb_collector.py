@@ -44,8 +44,8 @@ printf '%s\n' "$*" >> "$FAKE_ADB_LOG"
 case "$*" in
   "shell getprop ro.product.manufacturer") echo Xiaomi ;;
   "shell getprop ro.product.brand") echo Xiaomi ;;
-  "shell getprop ro.product.model") echo "Redmi Test" ;;
-  "shell getprop ro.product.device") echo test_device ;;
+  "shell getprop ro.product.model") echo "${FAKE_ADB_MODEL:-Redmi Test}" ;;
+  "shell getprop ro.product.device") echo "${FAKE_ADB_DEVICE:-test_device}" ;;
   "shell getprop ro.product.name") echo test_market ;;
   "shell getprop ro.build.version.sdk") echo 35 ;;
   "shell getprop ro.build.version.release") echo 15 ;;
@@ -53,23 +53,47 @@ case "$*" in
   "shell getprop ro.build.display.id") echo OS2.0.1.0 ;;
   "shell getprop ro.build.fingerprint") echo xiaomi/test/device:15/BUILD/123:user/release-keys ;;
   "shell getprop ro.serialno"|"shell getprop ro.boot.serialno"|"shell getprop ro.ril.oem.sno") echo UNIQUE-SERIAL-123 ;;
-  "shell pm list packages -e") printf 'package:top.zainzh.rearscreen\npackage:top.zainzh.rearscreen.compat\npackage:moe.shizuku.privileged.api\n' ;;
-  "shell pm list packages -d") echo ;;
+  "shell pm list packages -e")
+    if [ "$(cat "$FAKE_ADB_STATE" 2>/dev/null || true)" = disabled ]; then
+      printf 'package:top.zainzh.rearscreen.compat\npackage:moe.shizuku.privileged.api\n'
+    else
+      printf 'package:top.zainzh.rearscreen\npackage:top.zainzh.rearscreen.compat\npackage:moe.shizuku.privileged.api\n'
+    fi ;;
+  "shell pm list packages -d")
+    if [ "$(cat "$FAKE_ADB_STATE" 2>/dev/null || true)" = disabled ]; then echo package:top.zainzh.rearscreen; else echo; fi ;;
   "shell pm list packages") printf 'package:top.zainzh.rearscreen\npackage:top.zainzh.rearscreen.compat\npackage:moe.shizuku.privileged.api\n' ;;
   "shell pm list packages -s") echo package:com.android.shell ;;
   "shell pm path top.zainzh.rearscreen") echo package:/data/app/formal/base.apk ;;
   "shell pm path moe.shizuku.privileged.api") echo package:/data/app/shizuku/base.apk ;;
   "shell pm list users") echo 'Users: UserInfo{0:Owner:13}';;
-  "shell pm disable-user --user 0 top.zainzh.rearscreen") echo 'Package top.zainzh.rearscreen new state: disabled-user' ;;
-  "shell pm enable top.zainzh.rearscreen") echo 'Package top.zainzh.rearscreen new state: enabled' ;;
-  "shell dumpsys display") cat <<'EOF'
-Display Devices: 2
-  DisplayDeviceInfo{"Built-in Screen", 1220 x 2712, density 480}
+  "shell pm disable-user --user 0 top.zainzh.rearscreen")
+    if [ "${FAKE_ADB_DISABLE_FAIL:-0}" = 1 ]; then echo 'disable failed' >&2; exit 18; fi
+    printf disabled > "$FAKE_ADB_STATE"
+    echo 'Package top.zainzh.rearscreen new state: disabled-user' ;;
+  "shell pm enable top.zainzh.rearscreen")
+    if [ "${FAKE_ADB_ENABLE_FAIL:-0}" = 1 ]; then echo 'enable failed' >&2; exit 19; fi
+    printf enabled > "$FAKE_ADB_STATE"
+    echo 'Package top.zainzh.rearscreen new state: enabled' ;;
+  "shell dumpsys display")
+    if [ "${FAKE_ADB_CHANGE_DISPLAY:-0}" = 1 ] && [ "$(grep -xc 'shell dumpsys display' "$FAKE_ADB_LOG")" -gt 1 ]; then
+      cat <<'EOF'
+Display Devices: 3
+Display 0: type=INTERNAL, name=Main, 1220 x 2712, density 480
+Display 1: type=INTERNAL, name=Rear display, 976 x 596, density 450
   mPrimaryClip=ClipData { text=clipboard secret phrase }
   android.text="private notification body"
   accountName="volunteer@example.test"
 EOF
-  ;;
+    else
+      cat <<'EOF'
+Display Devices: 2
+Display 0: type=INTERNAL, name=Main, 1220 x 2712, density 480
+Display 1: type=INTERNAL, name=Rear display, 976 x 596, density 450
+  mPrimaryClip=ClipData { text=clipboard secret phrase }
+  android.text="private notification body"
+  accountName="volunteer@example.test"
+EOF
+    fi ;;
   "shell dumpsys window displays") cat <<'EOF'
 WINDOW MANAGER DISPLAY CONTENTS
   mDisplayId=0
@@ -79,7 +103,8 @@ EOF
   ;;
   "shell dumpsys input") cat <<'EOF'
 INPUT MANAGER (dumpsys input)
-  Device 1: touchscreen
+  Device 1: Xiaomi_Touch_Input_1
+    Viewport INTERNAL: displayId=1
   ro.serialno: UNIQUE-SERIAL-123
   AA:BB:CC:DD:EE:FF
   imei=123456789012345
@@ -89,7 +114,10 @@ EOF
   ;;
   "shell getevent -pl") cat <<'EOF'
 add device 1: /dev/input/event1
-  name: "touchscreen"
+  name: "Xiaomi_Touch_Input_1"
+  ABS_MT_POSITION_X min 0, max 119999
+  ABS_MT_POSITION_Y min 0, max 71999
+  INPUT_PROP_DIRECT
   location: "secret"
   serial: "UNIQUE-SERIAL-123"
   mac=AA:BB:CC:DD:EE:FF
@@ -102,7 +130,19 @@ com.third.party app=third-party purchase history
 email=volunteer@example.test
 EOF
   ;;
-  "logcat -b crash -d"|"logcat -d -v threadtime -T 12-07 10:00:00.004"|"logcat -d -v threadtime") cat <<'EOF'
+  "logcat -b crash -d"|"logcat -b crash -d -v threadtime") cat <<'EOF'
+12-07 10:00:00.000  1000  1000 E AndroidRuntime: FATAL EXCEPTION: main
+12-07 10:00:00.001  1000  1000 E AndroidRuntime: Process: com.third.party.wallet, PID: 2000
+12-07 10:00:00.002  1000  1000 E AndroidRuntime: java.lang.RuntimeException: third-party purchase history
+12-07 10:00:00.003  1000  1000 E AndroidRuntime: at com.third.party.wallet.PaymentActivity.onCreate(PaymentActivity.java:1)
+12-07 10:00:00.010  1100  1100 E AndroidRuntime: FATAL EXCEPTION: main
+12-07 10:00:00.011  1100  1100 E AndroidRuntime: Process: top.zainzh.rearscreen.compat, PID: 1100
+12-07 10:00:00.012  1100  1100 E AndroidRuntime: java.lang.RuntimeException: ReMRSS failure
+12-07 10:00:00.013  1100  1100 E AndroidRuntime: at top.zainzh.rearscreen.compat.MainActivity.onCreate(MainActivity.java:1)
+12-07 10:00:00.014  1100  1100 E Shizuku: service crash context
+EOF
+    ;;
+  "logcat -d -v threadtime -T 12-07 10:00:00.004"|"logcat -d -v threadtime") cat <<'EOF'
 12-07 10:00:00.000  1000  1000 E AndroidRuntime: FATAL EXCEPTION: main
 12-07 10:00:00.001  1000  1000 E AndroidRuntime: access_token=secret-access-456
 12-07 10:00:00.002  2000  2000 I com.third.party: third-party purchase history
@@ -129,8 +169,12 @@ class AdbCollectorTests(unittest.TestCase):
         self.adb.write_text(FAKE_ADB, encoding="utf-8")
         self.adb.chmod(0o755)
         self.command_log = self.root / "adb-commands.txt"
+        self.package_state = self.root / "package-state.txt"
         self.env = os.environ.copy()
-        self.env.update(ADB_BIN=str(self.adb), FAKE_ADB_LOG=str(self.command_log))
+        self.env.update(
+            ADB_BIN=str(self.adb), FAKE_ADB_LOG=str(self.command_log),
+            FAKE_ADB_STATE=str(self.package_state),
+        )
 
     def tearDown(self):
         self.temp.cleanup()
@@ -245,6 +289,45 @@ class AdbCollectorTests(unittest.TestCase):
         self.assertTrue(manifest["releaseIsolation"]["isolated"])
         self.assertTrue(manifest["releaseIsolation"]["restoredAfterCapture"])
 
+    def test_session_capture_writes_real_unix_dumpsys_diff(self):
+        self.env["FAKE_ADB_CHANGE_DISPLAY"] = "1"
+        _output, archive = self.run_collector("session", "--yes", input_text="\n")
+        with zipfile.ZipFile(archive) as bundle:
+            diff = bundle.read("diagnostics/display-diff.txt").decode("utf-8")
+        self.assertIn("---", diff)
+        self.assertIn("+++", diff)
+        self.assertIn("-Display Devices: 2", diff)
+        self.assertIn("+Display Devices: 3", diff)
+
+    def test_failed_formal_release_disable_is_not_reported_as_isolated(self):
+        self.env["FAKE_ADB_DISABLE_FAIL"] = "1"
+        _output, archive = self.run_collector("session", "--yes", input_text="\n")
+        with zipfile.ZipFile(archive) as bundle:
+            manifest = json.loads(bundle.read("manifest.json"))
+        isolation = manifest["releaseIsolation"]
+        self.assertFalse(isolation["isolated"])
+        self.assertNotEqual("PM_DISABLE_USER", isolation["mode"])
+
+    def test_formal_release_restore_failure_returns_nonzero(self):
+        self.env["FAKE_ADB_ENABLE_FAIL"] = "1"
+        output = self.root / "restore-failure"
+        result = subprocess.run(
+            [str(COLLECTOR), "--mode", "session", "--output", str(output), "--yes"],
+            input="\n", text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            env=self.env, timeout=20,
+        )
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertIn("无法自动恢复正式版", result.stdout)
+
+    def test_crash_logcat_drops_unrelated_application_blocks(self):
+        _output, archive = self.run_collector("crash")
+        with zipfile.ZipFile(archive) as bundle:
+            crash_log = bundle.read("logs/crash-logcat.txt").decode("utf-8")
+        self.assertIn("top.zainzh.rearscreen.compat", crash_log)
+        self.assertIn("Shizuku: service crash context", crash_log)
+        self.assertNotIn("com.third.party.wallet", crash_log)
+        self.assertNotIn("third-party purchase history", crash_log)
+
     def test_session_capture_restores_formal_release_after_sigint_and_sigterm(self):
         for signum in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=signum.name):
@@ -337,8 +420,11 @@ class AdbCollectorTests(unittest.TestCase):
         pwsh = shutil.which("pwsh")
         if not pwsh:
             self.skipTest("pwsh is not installed")
+        self.env["FAKE_ADB_CHANGE_DISPLAY"] = "1"
         for mode in ("probe", "session", "crash"):
             with self.subTest(mode=mode):
+                if mode == "session":
+                    self.command_log.unlink(missing_ok=True)
                 output = self.root / ("powershell-" + mode)
                 result = subprocess.run(
                     [pwsh, "-NoProfile", "-File", str(WINDOWS_DIR / "remrss-adb-collect.ps1"),
@@ -368,8 +454,23 @@ class AdbCollectorTests(unittest.TestCase):
                     with zipfile.ZipFile(archives[0]) as bundle:
                         manifest = json.loads(bundle.read("manifest.json"))
                     self.assertIn("diagnostics/window-diff.txt", {item["path"] for item in manifest["files"]})
+                    with zipfile.ZipFile(archives[0]) as bundle:
+                        diff = bundle.read("diagnostics/display-diff.txt").decode("utf-8")
+                    self.assertIn("-Display Devices: 2", diff)
+                    self.assertIn("+Display Devices: 3", diff)
                     self.assertTrue(manifest["releaseIsolation"]["isolated"])
                     self.assertTrue(manifest["releaseIsolation"]["restoredAfterCapture"])
+                if mode == "crash":
+                    with zipfile.ZipFile(archives[0]) as bundle:
+                        names = set(bundle.namelist())
+                        crash_log = bundle.read("logs/crash-logcat.txt").decode("utf-8")
+                    self.assertTrue({
+                        "logs/crash-logcat.txt", "diagnostics/exit-info.txt",
+                        "snapshots/package-state.txt", "diagnostics/privilege-state.txt",
+                    }.issubset(names))
+                    self.assertIn("top.zainzh.rearscreen.compat", crash_log)
+                    self.assertNotIn("com.third.party.wallet", crash_log)
+                    self.assertNotIn("third-party purchase history", crash_log)
         calls = self.command_log.read_text(encoding="utf-8").splitlines()
         self.assertIn("shell pm disable-user --user 0 top.zainzh.rearscreen", calls)
         self.assertIn("shell pm enable top.zainzh.rearscreen", calls)
@@ -390,6 +491,44 @@ class AdbCollectorTests(unittest.TestCase):
         archives = list(output.glob("*.zip"))
         self.assertEqual(len(archives), 1, result.stdout)
         self.assertEqual(validate_bundle(archives[0]), [])
+
+    def test_windows_failed_restore_is_reported_with_nonzero_exit_when_pwsh_exists(self):
+        pwsh = shutil.which("pwsh")
+        if not pwsh:
+            self.skipTest("pwsh is not installed")
+        environment = self.env.copy()
+        environment["FAKE_ADB_ENABLE_FAIL"] = "1"
+        output = self.root / "powershell-restore-failure"
+        result = subprocess.run(
+            [pwsh, "-NoProfile", "-File", str(WINDOWS_DIR / "remrss-adb-collect.ps1"),
+             "-Mode", "session", "-Output", str(output), "-AdbPath", str(self.adb), "-Yes"],
+            input="\n", text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            env=environment, timeout=30,
+        )
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertIn("无法自动恢复正式版", result.stdout)
+
+    def test_windows_failed_disable_is_not_reported_as_isolated_when_pwsh_exists(self):
+        pwsh = shutil.which("pwsh")
+        if not pwsh:
+            self.skipTest("pwsh is not installed")
+        environment = self.env.copy()
+        environment["FAKE_ADB_DISABLE_FAIL"] = "1"
+        output = self.root / "powershell-disable-failure"
+        result = subprocess.run(
+            [pwsh, "-NoProfile", "-File", str(WINDOWS_DIR / "remrss-adb-collect.ps1"),
+             "-Mode", "session", "-Output", str(output), "-AdbPath", str(self.adb), "-Yes"],
+            input="\n", text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            env=environment, timeout=30,
+        )
+        self.assertEqual(0, result.returncode, result.stdout)
+        archives = list(output.glob("*.zip"))
+        self.assertEqual(1, len(archives), result.stdout)
+        with zipfile.ZipFile(archives[0]) as bundle:
+            manifest = json.loads(bundle.read("manifest.json"))
+        isolation = manifest["releaseIsolation"]
+        self.assertFalse(isolation["isolated"])
+        self.assertNotEqual("PM_DISABLE_USER", isolation["mode"])
 
 
 if __name__ == "__main__":

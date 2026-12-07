@@ -13,6 +13,7 @@ WORK_DIR=
 REDACTED_COUNTS_JSON='{}'
 ISOLATED=0
 ISOLATION_APPLIED=false
+RESTORE_FAILED=0
 RESTORED_AFTER_CAPTURE=null
 WAS_ENABLED_BEFORE=null
 ISOLATION_INSTALLED=false
@@ -310,24 +311,43 @@ fi
 restore_formal_release() {
     if [ "$ISOLATED" -eq 1 ]; then
         if "$ADB" shell pm enable "$FORMAL_PACKAGE" >/dev/null 2>&1; then
-            ISOLATED=0
-            RESTORED_AFTER_CAPTURE=true
-            printf '已恢复正式版：%s\n' "$FORMAL_PACKAGE" >&2
+            if enabled_packages=$("$ADB" shell pm list packages -e 2>/dev/null) && printf '%s\n' "$enabled_packages" | grep -q "^package:$FORMAL_PACKAGE$"; then
+                ISOLATED=0
+                RESTORED_AFTER_CAPTURE=true
+                printf '已恢复并确认正式版已启用：%s\n' "$FORMAL_PACKAGE" >&2
+                return 0
+            fi
+            RESTORED_AFTER_CAPTURE=false
+            RESTORE_FAILED=1
+            printf '错误：pm enable 已返回成功，但未能确认正式版已启用：%s\n' "$FORMAL_PACKAGE" >&2
+            return 1
         else
             RESTORED_AFTER_CAPTURE=false
+            RESTORE_FAILED=1
             printf '错误：无法自动恢复正式版，请在 Android 系统设置 → 应用中重新启用 %s。\n' "$FORMAL_PACKAGE" >&2
+            return 1
         fi
     fi
+    return 0
 }
 
 handle_signal() {
     signal_status=$1
-    restore_formal_release
     exit "$signal_status"
+}
+handle_exit() {
+    exit_status=$?
+    restore_formal_release
+    restore_status=$?
+    trap - EXIT
+    if [ "$exit_status" -eq 0 ] && [ "$restore_status" -ne 0 ]; then
+        exit_status=1
+    fi
+    exit "$exit_status"
 }
 trap 'handle_signal 130' INT
 trap 'handle_signal 143' TERM
-trap 'restore_formal_release' EXIT
+trap 'handle_exit' EXIT
 
 if [ "$MODE" = session ] && [ "$formal_installed" = true ] && [ "$WAS_ENABLED_BEFORE" = true ]; then
     if [ "$CONFIRM_ISOLATION" -ne 1 ]; then
@@ -338,11 +358,17 @@ if [ "$MODE" = session ] && [ "$formal_installed" = true ] && [ "$WAS_ENABLED_BE
     # Arm cleanup before the state-changing command so a signal arriving just
     # after Android applies the change still triggers the restoring command.
     ISOLATED=1
-    ISOLATION_APPLIED=true
-    ISOLATION_MODE=PM_DISABLE_USER
     if "$ADB" shell pm disable-user --user 0 "$FORMAL_PACKAGE" >/dev/null; then
-        printf '录证期间已临时隔离正式版。\n'
+        if [ "$(package_enablement_state "$FORMAL_PACKAGE")" = disabled ]; then
+            ISOLATION_APPLIED=true
+            ISOLATION_MODE=PM_DISABLE_USER
+            printf '录证期间已临时隔离正式版。\n'
+        else
+            ISOLATION_MODE=CONFLICT_WARN_ONLY
+            add_gap "formal release isolation" "STATE_UNCONFIRMED" "pm disable-user 已成功返回，但未能确认正式版处于停用状态。"
+        fi
     else
+        ISOLATION_MODE=CONFLICT_WARN_ONLY
         add_gap "formal release isolation" "COMMAND_FAILED" "pm disable-user 未确认成功；采集后仍会执行 pm enable 恢复。"
     fi
 elif [ "$MODE" = session ] && [ "$formal_installed" = true ]; then
@@ -396,6 +422,7 @@ case "$MODE" in
         ;;
     session)
         capture_snapshot_set before
+        capture_to_file "getevent -pl session" "$WORK_DIR/snapshots/getevent.txt" shell getevent -pl
         LOGCAT_BASELINE=$("$ADB" logcat -t 1 -v threadtime 2>/dev/null | awk 'NF { print $1 " " $2; exit }')
         if [ -z "$LOGCAT_BASELINE" ]; then
             add_gap "logcat baseline" "UNAVAILABLE" "无法读取录证开始时的 logcat 时间标记；最终日志可能包含较早记录。"
@@ -426,10 +453,10 @@ case "$MODE" in
         diff -u "$WORK_DIR/snapshots/before-window-displays.txt" "$WORK_DIR/snapshots/after-window-displays.txt" > "$WORK_DIR/diagnostics/window-diff.txt" || true
         diff -u "$WORK_DIR/snapshots/before-input.txt" "$WORK_DIR/snapshots/after-input.txt" > "$WORK_DIR/diagnostics/input-diff.txt" || true
         restore_formal_release
-        for relative in snapshots/before-display.txt snapshots/before-window-displays.txt snapshots/before-input.txt snapshots/after-display.txt snapshots/after-window-displays.txt snapshots/after-input.txt logs/filtered-logcat.txt diagnostics/display-diff.txt diagnostics/window-diff.txt diagnostics/input-diff.txt; do record_file "$relative"; done
+        for relative in snapshots/before-display.txt snapshots/before-window-displays.txt snapshots/before-input.txt snapshots/after-display.txt snapshots/after-window-displays.txt snapshots/after-input.txt snapshots/getevent.txt logs/filtered-logcat.txt diagnostics/display-diff.txt diagnostics/window-diff.txt diagnostics/input-diff.txt; do record_file "$relative"; done
         ;;
     crash)
-        capture_to_file "logcat crash buffer" "$WORK_DIR/logs/crash-logcat.txt" logcat -b crash -d
+        capture_to_file "logcat crash buffer" "$WORK_DIR/logs/crash-logcat.txt" logcat -b crash -d -v threadtime
         capture_to_file "dumpsys activity exit-info" "$WORK_DIR/diagnostics/exit-info.txt" shell dumpsys activity exit-info
         capture_package_state "$WORK_DIR/snapshots/package-state.txt"
         capture_privilege_state "$WORK_DIR/diagnostics/privilege-state.txt"
@@ -437,11 +464,35 @@ case "$MODE" in
         awk -v package="$LAB_PACKAGE_PREFIX" 'index($0, package) { print; next } /^Historical Process Exit/ { print; next }' "$WORK_DIR/diagnostics/exit-info.txt" > "$WORK_DIR/diagnostics/exit-info.filtered.txt"
         mv "$WORK_DIR/diagnostics/exit-info.filtered.txt" "$WORK_DIR/diagnostics/exit-info.txt"
         awk '
+            function relevant(line) {
+                return line ~ /top\.zainzh\.rearscreen|ReMRSS|Shizuku/
+            }
+            function flush_block() {
+                if (in_block && block_relevant) print block
+                in_block = 0
+                block = ""
+                block_relevant = 0
+            }
             {
                 tag = $6
                 sub(/:$/, "", tag)
-                if (tag == "AndroidRuntime" || tag == "Shizuku" || tag == "ReMRSS" || tag ~ /^ReMRSS/ || tag == "MRSS" || tag ~ /^MRSS/ || tag == "top.zainzh.rearscreen" || tag ~ /^top.zainzh.rearscreen\./) print
+                if (tag == "AndroidRuntime") {
+                    if ($0 ~ /FATAL EXCEPTION/) {
+                        flush_block()
+                        in_block = 1
+                        block = $0
+                        block_relevant = relevant($0)
+                    } else if (in_block) {
+                        block = block "\n" $0
+                        if (relevant($0)) block_relevant = 1
+                    } else if (relevant($0)) {
+                        print
+                    }
+                    next
+                }
+                if (tag == "Shizuku" || tag ~ /^ReMRSS/ || tag ~ /^MRSS/ || tag == "top.zainzh.rearscreen" || tag ~ /^top.zainzh.rearscreen\./) print
             }
+            END { flush_block() }
         ' "$WORK_DIR/logs/crash-logcat.txt" > "$WORK_DIR/logs/crash-logcat.filtered.txt"
         mv "$WORK_DIR/logs/crash-logcat.filtered.txt" "$WORK_DIR/logs/crash-logcat.txt"
         for relative in logs/crash-logcat.txt diagnostics/exit-info.txt snapshots/package-state.txt diagnostics/privilege-state.txt; do record_file "$relative"; done
@@ -512,4 +563,5 @@ printf '请手动检查文件清单后，通过你选择的私密渠道发送给
 
 rm -rf "$WORK_DIR"
 trap - INT TERM EXIT
+if [ "$RESTORE_FAILED" -eq 1 ]; then exit 1; fi
 exit 0

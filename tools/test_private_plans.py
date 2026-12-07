@@ -18,7 +18,12 @@ class PrivateDocumentsTest(unittest.TestCase):
                 self.assertFalse(is_private_path(path))
 
     def test_private_paths(self):
-        for path in ["dev-docs/design.md", "dev-docs/nested/notes.md", ".planning/task/a.md", "task_plan.md", "docs/findings.md", "nested/DEV-DOCS/log.md", "Progress.md"]:
+        for path in [
+            "dev-docs/design.md", "dev-docs/nested/notes.md", ".planning/task/a.md",
+            "task_plan.md", "docs/findings.md", "nested/DEV-DOCS/log.md", "Progress.md",
+            "remrss-lab-device-probe.zip", "backup.remrss-lab.zip", "remrss-adb-session.zip",
+            "lab-bundles-raw/capture.zip", ".local/lab-bundles/capture.zip",
+        ]:
             with self.subTest(path=path):
                 self.assertTrue(is_private_path(path))
 
@@ -44,6 +49,31 @@ class PrivateDocumentsTest(unittest.TestCase):
 
     def test_planning_file_still_fails(self):
         self.assertEqual(self.run_guard([".planning/work/task_plan.md"]).returncode, 1)
+
+    def test_raw_sample_archives_and_directories_fail_when_force_added(self):
+        paths = [
+            "remrss-lab-device-probe.zip", "backup.remrss-lab.zip", "remrss-adb-session.zip",
+            "lab-bundles-raw/capture.zip", ".local/lab-bundles/capture.zip",
+        ]
+        result = self.run_guard(paths)
+        self.assertEqual(result.returncode, 1)
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertIn(path, result.stderr)
+
+    def test_gitignore_covers_raw_sample_archive_names_and_directories(self):
+        root = GUARD.parents[1]
+        paths = [
+            "remrss-lab-device-probe.zip", "backup.remrss-lab.zip", "remrss-adb-session.zip",
+            "lab-bundles-raw/capture.zip", ".local/lab-bundles/capture.zip",
+        ]
+        for path in paths:
+            with self.subTest(path=path):
+                result = subprocess.run(
+                    ["git", "check-ignore", "-q", str(root / path)], cwd=root,
+                    capture_output=True,
+                )
+                self.assertEqual(0, result.returncode, path)
 
 
 if __name__ == "__main__":

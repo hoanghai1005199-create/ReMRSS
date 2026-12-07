@@ -275,7 +275,23 @@ def validate_bundle(bundle_path):
                         errors.append(f"{path}: sha256 does not match archive entry")
                 if metadata.get("category") in FILE_CATEGORIES and not _validate_archive_path_category(path, metadata["category"]):
                     errors.append(f"{path}: category does not match archive directory")
-                if data and b"\x00" not in data:
+                category = metadata.get("category")
+                is_json = path.lower().endswith(".json")
+                text_required = category in {"snapshot", "log", "diagnostics"} or is_json
+                if text_required:
+                    try:
+                        text = data.decode("utf-8")
+                    except UnicodeDecodeError as error:
+                        errors.append(f"{path}: text entry is not valid UTF-8: {error}")
+                        continue
+                    if is_json:
+                        try:
+                            json.loads(text)
+                        except json.JSONDecodeError as error:
+                            errors.append(f"{path}: JSON is not valid: {error}")
+                    for finding in scan_sensitive_text(text):
+                        errors.append(f"{path}: {finding}")
+                elif data and b"\x00" not in data:
                     try:
                         text = data.decode("utf-8")
                     except UnicodeDecodeError:

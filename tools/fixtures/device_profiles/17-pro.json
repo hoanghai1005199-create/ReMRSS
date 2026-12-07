@@ -8,13 +8,13 @@
     "device": "pudding-pro",
     "sdkInt": 35,
     "release": "15",
-    "miuiVersion": "OS2"
+    "miuiVersion": "OS2.0"
   },
   "displays": [
     {
       "displayId": 0,
-      "width": 1200,
-      "height": 2608,
+      "width": 1220,
+      "height": 2712,
       "densityDpi": 480,
       "type": "INTERNAL",
       "flags": [],
@@ -49,9 +49,7 @@
       "associatedDisplayId": 1
     }
   ],
-  "launchers": [
-    "com.example.launcher/.MainActivity"
-  ],
+  "launchers": [],
   "sanitizedExcerpts": {
     "displayCount": 2,
     "inputDeviceCount": 1,
