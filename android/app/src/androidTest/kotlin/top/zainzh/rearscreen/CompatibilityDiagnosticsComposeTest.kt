@@ -285,8 +285,8 @@ class CompatibilityDiagnosticsComposeTest {
         }
     }
     @Test fun reportCanBeSharedAsAReadableJsonFile() {
-        // Seed the same typed event emitted by the wallpaper rejection path; the user-facing
-        // report is still obtained only through the existing share UI and FileProvider URI.
+        // The carrier validation remains a controlled business result; the user-facing report
+        // is still obtained only through the existing share UI and FileProvider URI.
         val operationId = "00000000-0000-0000-0000-000000000001"
         rejectUnsupportedCarrier(operationId)
         val privilegeFailure = requestShizukuUnavailableEvidence()
@@ -314,6 +314,143 @@ class CompatibilityDiagnosticsComposeTest {
         assertFalse(privilege.has("actualBackend"))
         assertFalse(sharedReport.toString().contains("/storage/emulated/0/Android/data"))
         assertEquals(BuildConfig.VERSION_NAME, sharedReport.getString("version"))
+    }
+
+    @Test fun wallpaperPrewriteRejectionReachesTheSharedReportFromTheStudioEntry() {
+        val initialActivity = compose.activity
+        val preferences = initialActivity.getSharedPreferences(AiRearWallpaperBinding.PREFS, Context.MODE_PRIVATE)
+        val originalGridValues = (0..5).associate { "app_$it" to preferences.getString("app_$it", null) }
+        val originalAllApps = preferences.getBoolean("all_apps", false)
+        val activeFile = File(initialActivity.noBackupFilesDir, "ai-rear-wallpaper/active")
+        assertFalse("This isolated editor test requires no existing wallpaper journal", activeFile.exists())
+        val startedAt = System.currentTimeMillis()
+        assertTrue("Debug Binder receipt must arm once", DebugDiagnosticsBinderFixture.armWallpaperOwnerReceipt())
+
+        try {
+            val fixtureEditor = preferences.edit().putBoolean("all_apps", true)
+            originalGridValues.keys.forEach(fixtureEditor::remove)
+            assertTrue("The fixture draft must be applied before opening the editor", fixtureEditor.commit())
+            compose.activityRule.scenario.recreate()
+            compose.waitForIdle()
+            val context = compose.activity
+            compose.onNodeWithTag("home_list").performScrollToNode(hasTestTag("ai_rear_wallpaper_entry"))
+            compose.onNodeWithTag("ai_rear_wallpaper_entry").assertIsDisplayed().performClick()
+            compose.onNodeWithTag("ai_rear_editor").assertIsDisplayed()
+            compose.onNodeWithTag("ai_rear_pick_work").performClick()
+            compose.onNodeWithTag("ai_rear_works").assertIsDisplayed()
+            val fixtureId = DebugDiagnosticsBinderFixture.wallpaperFixtureId()
+            compose.onNodeWithTag("ai_rear_work_$fixtureId").assertIsDisplayed().performClick()
+            compose.onNodeWithTag("ai_rear_editor")
+                .performScrollToNode(hasTestTag("ai_rear_primary_action"))
+            compose.onNodeWithTag("ai_rear_primary_action").assertIsEnabled()
+            compose.onNodeWithTag("ai_rear_primary_action").performClick()
+            try {
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText(context.getString(R.string.ai_rear_legacy_owner_installed))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+            } catch (timeout: AssertionError) {
+                val status = compose.onAllNodesWithTag("ai_rear_status").fetchSemanticsNodes()
+                    .joinToString { it.config.toString() }.ifEmpty { "<no status node>" }
+                val confirmationVisible = compose.onAllNodesWithTag("wallpaper_replace_confirm")
+                    .fetchSemanticsNodes().isNotEmpty()
+                throw AssertionError(
+                    "Expected legacy-owner refusal; status=$status; confirmationVisible=$confirmationVisible",
+                    timeout,
+                )
+            }
+            compose.onNodeWithText(context.getString(R.string.ai_rear_legacy_owner_installed))
+                .assertIsDisplayed()
+
+            compose.onNodeWithTag("ai_rear_back").performClick()
+            val report = DiagnosticsReportUi(compose, context).openAndShareReport()
+            val reportText = report.toString()
+            val exported = report.getJSONObject("failureRecords").getJSONArray("records")
+            val rejected = (0 until exported.length()).map(exported::getJSONObject)
+                .filter { it.getLong("timestampMs") >= startedAt &&
+                    it.getString("reason") == "wallpaper_legacy_owner_active" }
+            assertEquals("The normal editor action must create exactly one rejected row in the shared JSON", 1,
+                rejected.size)
+            val shared = rejected.single()
+            assertEquals("check", shared.getString("stage"))
+            assertEquals("rejected", shared.getString("outcome"))
+            assertEquals("wallpaper_legacy_owner_active", shared.getString("reason"))
+            assertEquals(1, shared.getJSONArray("evidence").length())
+            assertEquals("source_not_written", shared.getJSONArray("evidence").getString(0))
+            assertFalse(shared.has("wallpaperId"))
+            assertFalse(shared.has("title"))
+            assertFalse(reportText.contains(DebugDiagnosticsBinderFixture.wallpaperFixtureId()))
+            assertFalse(reportText.contains(DebugDiagnosticsBinderFixture.wallpaperFixtureTitle()))
+            assertFalse(reportText.contains(DebugDiagnosticsBinderFixture.wallpaperFixtureTicket()))
+            assertFalse("The refusal must not create a wallpaper journal active directory", activeFile.exists())
+        } finally {
+            val editor = preferences.edit().putBoolean("all_apps", originalAllApps)
+            originalGridValues.forEach { (key, value) ->
+                if (value == null) editor.remove(key) else editor.putString(key, value)
+            }
+            editor.commit()
+            DebugDiagnosticsBinderFixture.finishWallpaperEditorReceipt()
+        }
+    }
+
+    @Test fun notificationReturnPreservesPartialAndCompletedStatesThroughKeeperTeardown() {
+        assertNotificationReturnSharedReport(launcherRestoreConfirmed = false)
+        assertNotificationReturnSharedReport(launcherRestoreConfirmed = true)
+    }
+
+    private fun assertNotificationReturnSharedReport(launcherRestoreConfirmed: Boolean) {
+        compose.waitUntil(10_000) {
+            compose.activityRule.scenario.state == androidx.lifecycle.Lifecycle.State.RESUMED
+        }
+        val context = compose.activity
+        val task = context.taskId
+        assertTrue("The running host task id must be positive", task > 0)
+        assertTrue(DebugDiagnosticsBinderFixture.armKeeperReturn(task, launcherRestoreConfirmed))
+        val operationStartedAt = System.currentTimeMillis()
+        try {
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+            val notifications = context.getSystemService(android.app.NotificationManager::class.java)
+            assertEquals(android.content.pm.PackageManager.PERMISSION_GRANTED,
+                context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS))
+            assertTrue("App notifications must be enabled before waiting for the Keeper", notifications.areNotificationsEnabled())
+            context.startForegroundService(android.content.Intent(context, RearScreenKeeperService::class.java)
+                .putExtra("diagnosticsKeeperFixture", true)
+                .putExtra("lastMovedTask", "${context.packageName}:$task"))
+
+            // Android may defer the default foreground-notification row before exposing it to observers.
+            compose.waitUntil(30_000) { notifications.activeNotifications.any { it.id == 10001 } }
+            val notification = notifications.activeNotifications.single { it.id == 10001 }.notification
+            val returnAction = checkNotNull(notification.contentIntent) {
+                "The Keeper's actual return notification must expose its PendingIntent"
+            }
+            returnAction.send()
+            compose.waitUntil(10_000) {
+                DebugDiagnosticsBinderFixture.keeperMoveObserved() &&
+                    !RearScreenKeeperService.isRunning()
+            }
+            assertEquals(launcherRestoreConfirmed,
+                DebugDiagnosticsBinderFixture.keeperLauncherRestoreObserved())
+
+            val report = DiagnosticsReportUi(compose, context).openAndShareReport()
+            val exported = report.getJSONObject("failureRecords").getJSONArray("records")
+            val returned = (0 until exported.length()).map(exported::getJSONObject)
+                .filter { it.getLong("timestampMs") >= operationStartedAt &&
+                    it.getString("feature") == "cast" && it.getString("entry") == "notification_action" }
+            assertEquals("The shared JSON must retain exactly one final return record", 1, returned.size)
+            val shared = returned.single()
+            val expectedOutcome = if (launcherRestoreConfirmed) "completed" else "partial"
+            assertEquals("restore", shared.getString("stage"))
+            assertEquals(expectedOutcome, shared.getString("outcome"))
+            val evidence = (0 until shared.getJSONArray("evidence").length())
+                .map(shared.getJSONArray("evidence")::getString)
+            assertTrue(evidence.contains("task_return_confirmed"))
+            assertEquals(launcherRestoreConfirmed, evidence.contains("launcher_restore_confirmed"))
+        } finally {
+            if (RearScreenKeeperService.isRunning())
+                context.stopService(android.content.Intent(context, RearScreenKeeperService::class.java))
+            DebugDiagnosticsBinderFixture.finishKeeperReceipt()
+        }
     }
 
     @Test fun screenshotFallbackIsSharedThroughTheExistingFileProviderWithoutMediaDetails() {

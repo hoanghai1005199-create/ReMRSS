@@ -8,7 +8,10 @@ import java.io.IOException
 /** Only the dedicated operations are exposed to the editor. */
 internal class AiRearWallpaperConnection(
     private val remote: ITaskService,
-    private val isCurrentService: (ITaskService) -> Boolean = { TaskServiceManager.isConnectedServiceCurrent(it) },
+    private val isCurrentService: (ITaskService) -> Boolean = {
+        TaskServiceManager.isConnectedServiceCurrent(it) ||
+            BuildConfig.DEBUG && DebugDiagnosticsBinderFixture.isWallpaperEditorService(it)
+    },
 ) : AiRearWallpaperJournal.Store {
     var backupConfirmed = false
         private set
@@ -21,6 +24,8 @@ internal class AiRearWallpaperConnection(
     var adoptionRejected = false
         private set
     var adoptionRejectionReason = FailureDiagnostics.Reason.UNKNOWN
+        private set
+    var prewriteRejectionReason: FailureDiagnostics.Reason? = null
         private set
     var restoreConflict = false
         private set
@@ -54,15 +59,28 @@ internal class AiRearWallpaperConnection(
 
     fun inspectReplacement(id: String): String? {
         requireCurrent()
-        return remote.inspectAiRearWallpaperReplacement(id, null).takeIf(String::isNotEmpty)
+        return try {
+            remote.inspectAiRearWallpaperReplacement(id, null).takeIf(String::isNotEmpty)
+        } catch (failure: Exception) {
+            prewriteRejectionReason = FailureDiagnostics.wallpaperPrewriteReason(failure)
+            throw failure
+        }
     }
 
     override fun readOriginalForAdoption(id: String, ticket: String, destination: File) {
         requireCurrent()
         ParcelFileDescriptor.open(destination, ParcelFileDescriptor.MODE_CREATE or
             ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_TRUNCATE).use {
-            if (remote.inspectAiRearWallpaperReplacement(id, it) != ticket)
+            val currentTicket = try {
+                remote.inspectAiRearWallpaperReplacement(id, it)
+            } catch (failure: Exception) {
+                prewriteRejectionReason = FailureDiagnostics.wallpaperPrewriteReason(failure)
+                throw failure
+            }
+            if (currentTicket != ticket) {
+                prewriteRejectionReason = FailureDiagnostics.Reason.VALIDATION_FAILED
                 throw IOException("WALLPAPER_ADOPTION_CHANGED")
+            }
         }
     }
 

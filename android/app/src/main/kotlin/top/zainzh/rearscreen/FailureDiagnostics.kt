@@ -42,13 +42,14 @@ internal object FailureDiagnostics {
         CAPTURE_FAILED, DECODE_FAILED, SHELL_FAILED,
         MOD_SIGNATURE_INVALID, MOD_PACKAGE_REJECTED, MOD_AUTHOR_CHANGED, MOD_PERMISSION_REJECTED,
         MOD_RUNTIME_SCRIPT_ERROR, MOD_RUNTIME_LIMIT, MOD_RUNTIME_DISCONNECTED, MOD_RUNTIME_FAILURE,
-        MOD_UNINSTALL_BLOCKED, MOD_UNINSTALL_FAILED
+        MOD_UNINSTALL_BLOCKED, MOD_UNINSTALL_FAILED, WALLPAPER_OTHER_THEME_ACTIVE, WALLPAPER_LEGACY_OWNER_ACTIVE
     }
     enum class Evidence {
         SOURCE_NOT_WRITTEN, BACKUP_CONFIRMED, WRITE_CONFIRMED, READ_BACK_CONFIRMED,
         CONTENT_DRAW_TRAVERSAL_OBSERVED, CAPTURE_CONFIRMED, DECODE_CONFIRMED,
         ORIGINAL_SAVED, COMPOSITE_SAVED, CONFIGURATION_SAVED,
-        CONFIGURATION_APPLIED, CONFIGURATION_READ_BACK_OBSERVED
+        CONFIGURATION_APPLIED, CONFIGURATION_READ_BACK_OBSERVED,
+        TASK_RETURN_CONFIRMED, LAUNCHER_RESTORE_CONFIRMED
     }
     enum class PrivilegeBackend { SHIZUKU, ROOT }
 
@@ -131,6 +132,22 @@ internal object FailureDiagnostics {
         generateSequence(failure as Throwable?) { it.cause }
             .take(8).any { it is AiRearWallpaperJournal.BackupIncompleteException }
 
+    fun wallpaperPrewriteRejectedRecord(
+        operationId: String,
+        reason: Reason,
+        timestampMs: Long = System.currentTimeMillis(),
+    ) = Record(operationId, timestampMs, Feature.WALLPAPER, Entry.WALLPAPER_STUDIO,
+        Stage.CHECK, Outcome.REJECTED, reason, setOf(Evidence.SOURCE_NOT_WRITTEN))
+
+    fun wallpaperPrewriteReason(failure: Throwable): Reason? = when {
+        failure is SecurityException -> Reason.PERMISSION_DENIED
+        failure !is IllegalStateException -> null
+        failure.message == "WALLPAPER_LEGACY_BACKUP_INVALID" -> Reason.BACKUP_INCOMPLETE
+        failure.message == "WALLPAPER_LEGACY_UNVERIFIED" ||
+            failure.message == "WALLPAPER_ADOPTION_CHANGED" -> Reason.VALIDATION_FAILED
+        else -> null
+    }
+
     /** Records only the journal's typed result and explicit store replies, never exception text. */
     fun recordWallpaperTransaction(
         context: Context,
@@ -142,11 +159,17 @@ internal object FailureDiagnostics {
         readBackConfirmed: Boolean,
         unsupportedArchive: Boolean = false,
         backupIncomplete: Boolean = false,
+        prewriteRejectionReason: Reason? = null,
     ) {
         val stage: Stage
         val outcome: Outcome
         val reason: Reason
         when {
+            prewriteRejectionReason != null -> {
+                stage = Stage.CHECK
+                outcome = Outcome.REJECTED
+                reason = prewriteRejectionReason
+            }
             unsupportedArchive -> {
                 stage = Stage.CANDIDATE_FORMAT_VALIDATION
                 outcome = Outcome.REJECTED
@@ -358,6 +381,7 @@ internal object FailureDiagnostics {
         Reason.SHELL_FAILED -> "shell"
         Reason.MOD_RUNTIME_SCRIPT_ERROR, Reason.MOD_RUNTIME_LIMIT, Reason.MOD_RUNTIME_FAILURE -> "mod_runtime"
         Reason.MOD_UNINSTALL_BLOCKED, Reason.MOD_UNINSTALL_FAILED -> "mod_uninstall"
+        Reason.WALLPAPER_OTHER_THEME_ACTIVE, Reason.WALLPAPER_LEGACY_OWNER_ACTIVE -> "wallpaper"
     }
 
     /** A locked-notification host that fails its final admission gate never became visible. */

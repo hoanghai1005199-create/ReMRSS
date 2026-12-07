@@ -37,11 +37,12 @@ class FailureDiagnosticsContractTest {
             "NOTIFICATION_DND", "NOTIFICATION_NOT_COVERED", "NOTIFICATION_AUTOGROUP", "NOTIFICATION_DISPLAY_FAILED",
             "NOTIFICATION_PROCESSING_FAILED", "CAPTURE_FAILED", "DECODE_FAILED", "SHELL_FAILED", "MOD_SIGNATURE_INVALID",
             "MOD_PACKAGE_REJECTED", "MOD_AUTHOR_CHANGED", "MOD_PERMISSION_REJECTED", "MOD_RUNTIME_SCRIPT_ERROR", "MOD_RUNTIME_LIMIT",
-            "MOD_RUNTIME_DISCONNECTED", "MOD_RUNTIME_FAILURE", "MOD_UNINSTALL_BLOCKED", "MOD_UNINSTALL_FAILED"))
+            "MOD_RUNTIME_DISCONNECTED", "MOD_RUNTIME_FAILURE", "MOD_UNINSTALL_BLOCKED", "MOD_UNINSTALL_FAILED",
+            "WALLPAPER_OTHER_THEME_ACTIVE", "WALLPAPER_LEGACY_OWNER_ACTIVE"))
         assertTokens(FailureDiagnostics.Evidence.values().map { it.name }, listOf(
             "SOURCE_NOT_WRITTEN", "BACKUP_CONFIRMED", "WRITE_CONFIRMED", "READ_BACK_CONFIRMED", "CONTENT_DRAW_TRAVERSAL_OBSERVED",
             "CAPTURE_CONFIRMED", "DECODE_CONFIRMED", "ORIGINAL_SAVED", "COMPOSITE_SAVED", "CONFIGURATION_SAVED",
-            "CONFIGURATION_APPLIED", "CONFIGURATION_READ_BACK_OBSERVED"))
+            "CONFIGURATION_APPLIED", "CONFIGURATION_READ_BACK_OBSERVED", "TASK_RETURN_CONFIRMED", "LAUNCHER_RESTORE_CONFIRMED"))
         assertTokens(FailureDiagnostics.PrivilegeBackend.values().map { it.name }, listOf("SHIZUKU", "ROOT"))
     }
 
@@ -176,6 +177,8 @@ class FailureDiagnosticsContractTest {
             FailureDiagnostics.Reason.MOD_RUNTIME_LIMIT, FailureDiagnostics.Reason.MOD_RUNTIME_FAILURE)
         register("mod_uninstall", FailureDiagnostics.Reason.MOD_UNINSTALL_BLOCKED,
             FailureDiagnostics.Reason.MOD_UNINSTALL_FAILED)
+        register("wallpaper", FailureDiagnostics.Reason.WALLPAPER_OTHER_THEME_ACTIVE,
+            FailureDiagnostics.Reason.WALLPAPER_LEGACY_OWNER_ACTIVE)
     }
 
     private fun assertTokens(actualNames: List<String>, registeredNames: List<String>) {

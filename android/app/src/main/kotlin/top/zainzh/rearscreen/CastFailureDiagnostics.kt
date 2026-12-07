@@ -7,6 +7,37 @@ import java.util.UUID
 internal object CastFailureDiagnostics {
     @JvmStatic fun newOperationId(): String = UUID.randomUUID().toString()
 
+    data class DirectNotificationReturnResult(
+        val outcome: FailureDiagnostics.Outcome,
+        val reason: FailureDiagnostics.Reason,
+        val evidence: Set<FailureDiagnostics.Evidence>,
+    )
+
+    @JvmStatic
+    fun classifyDirectNotificationReturn(
+        taskReturnConfirmed: Boolean,
+        launcherRestoreAttempted: Boolean,
+        launcherRestored: Boolean,
+    ): DirectNotificationReturnResult {
+        val evidence = buildSet {
+            if (taskReturnConfirmed) add(FailureDiagnostics.Evidence.TASK_RETURN_CONFIRMED)
+            if (launcherRestored) add(FailureDiagnostics.Evidence.LAUNCHER_RESTORE_CONFIRMED)
+        }
+        return when {
+            taskReturnConfirmed && launcherRestored -> DirectNotificationReturnResult(
+                FailureDiagnostics.Outcome.COMPLETED, FailureDiagnostics.Reason.UNKNOWN, evidence)
+            taskReturnConfirmed || launcherRestored -> DirectNotificationReturnResult(
+                FailureDiagnostics.Outcome.PARTIAL,
+                if (launcherRestoreAttempted && !launcherRestored) FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE
+                else FailureDiagnostics.Reason.UNKNOWN,
+                evidence)
+            launcherRestoreAttempted && !launcherRestored -> DirectNotificationReturnResult(
+                FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE, evidence)
+            else -> DirectNotificationReturnResult(
+                FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN, evidence)
+        }
+    }
+
     @JvmStatic
     fun recordPhysicalRequest(
         context: Context,
@@ -71,6 +102,7 @@ internal object CastFailureDiagnostics {
     }
 
     @JvmStatic
+    @JvmOverloads
     fun record(
         context: Context,
         operationId: String,
@@ -80,6 +112,7 @@ internal object CastFailureDiagnostics {
         reason: FailureDiagnostics.Reason = FailureDiagnostics.Reason.UNKNOWN,
         selectedMode: FailureDiagnostics.CastMode? = null,
         actualMode: FailureDiagnostics.CastMode? = null,
+        evidence: Set<FailureDiagnostics.Evidence> = emptySet(),
     ) {
         FailureDiagnostics.record(context, FailureDiagnostics.Record(
             operationId = operationId,
@@ -89,7 +122,7 @@ internal object CastFailureDiagnostics {
             stage = stage,
             outcome = outcome,
             reason = reason,
-            evidence = emptySet(),
+            evidence = evidence,
             selectedCastMode = selectedMode,
             actualCastMode = actualMode,
         ))
