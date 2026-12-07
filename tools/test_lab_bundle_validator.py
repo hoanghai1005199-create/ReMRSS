@@ -253,6 +253,12 @@ class LabBundleValidatorTests(unittest.TestCase):
         self.assertNotIn("user@example.com", body)
         self.assertGreater(packaged_manifest["redaction"]["redactedCounts"]["email"], 0)
 
+    def test_redaction_rule_names_in_manifest_counts_do_not_trigger_privacy_scan(self):
+        manifest = self.sample_manifest()
+        manifest["redaction"]["appliedRules"] = ["authorization", "cookie", "android_id"]
+        manifest["redaction"]["redactedCounts"] = {"authorization": 1, "cookie": 1, "android_id": 1}
+        self.assertEqual([], validate_bundle(self.make_bundle(manifest)))
+
     def test_build_bundle_writes_manifest_inventory_and_validates(self):
         manifest = self.sample_manifest("L3_ADB_TOOL", "CRASH_AND_PRIVILEGE")
         handle, archive = tempfile.mkstemp(suffix=".zip")

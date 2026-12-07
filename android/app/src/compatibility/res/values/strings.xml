@@ -3,4 +3,18 @@
     <string name="lab_disclaimer_title">Directed compatibility testing</string>
     <string name="lab_disclaimer_body">This locally built version is for directed compatibility testing only. Data stays on this device and is never uploaded automatically. Do not use it as your everyday release app.</string>
     <string name="lab_updates_disabled_summary">Lab build: formal release updates are disabled</string>
+    <string name="lab_probe_action">Map this device</string>
+    <string name="lab_probe_running">Collecting compatibility measurements…</string>
+    <string name="lab_probe_preview_title">Review the sample bundle</string>
+    <string name="lab_probe_preview_privacy">Review every file and redacted text before sharing. Nothing is uploaded automatically.</string>
+    <string name="lab_bundle_share">Share bundle</string>
+    <string name="lab_bundle_save_downloads">Save to Downloads</string>
+    <string name="lab_bundle_download_path">Saved to Download/ReMRSS-Lab/%1$s</string>
+    <string name="lab_bundle_copy_filename">Copy filename</string>
+    <string name="lab_bundle_recent_title">Recent sample bundles</string>
+    <string name="lab_bundle_reshare">Share again</string>
+    <string name="lab_bundle_delete">Delete bundle</string>
+    <string name="lab_bundle_optional_attachment">Optional attachment (off by default)</string>
+    <string name="lab_bundle_known_gaps">Unavailable measurements</string>
+    <string name="lab_bundle_open_issue">Copy summary and open GitHub</string>
 </resources>

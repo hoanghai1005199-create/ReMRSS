@@ -244,7 +244,15 @@ def validate_bundle(bundle_path):
                 return [f"manifest.json is not valid UTF-8 JSON: {error}"]
             manifest_errors, declared_files = _validate_manifest(manifest)
             errors.extend(manifest_errors)
-            manifest_text = json.dumps(manifest, ensure_ascii=False)
+            manifest_for_privacy_scan = dict(manifest)
+            redaction_metadata = manifest_for_privacy_scan.get("redaction")
+            if isinstance(redaction_metadata, dict):
+                redaction_metadata = dict(redaction_metadata)
+                # These schema-validated keys are rule identifiers and integer counts, not user data.
+                redaction_metadata.pop("appliedRules", None)
+                redaction_metadata.pop("redactedCounts", None)
+                manifest_for_privacy_scan["redaction"] = redaction_metadata
+            manifest_text = json.dumps(manifest_for_privacy_scan, ensure_ascii=False)
             for finding in scan_sensitive_text(manifest_text):
                 errors.append("manifest.json: " + finding)
 
