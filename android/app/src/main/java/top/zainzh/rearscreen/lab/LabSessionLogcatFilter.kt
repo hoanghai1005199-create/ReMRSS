@@ -99,7 +99,9 @@ class LabSessionLogcatFilter {
     }
 
     companion object {
-        private val APP_TAG_PREFIXES = listOf("ReMRSS", "MRSS", "RearScreen", "TaskService", "VirtualRear")
+        private val APP_TAG_PREFIXES = listOf(
+            "ReMRSS", "MRSS", "RearScreen", "TaskService", "VirtualRear", "AiRearWallpaper", "RearCompatibility"
+        )
         private val SYSTEM_TAGS = setOf(
             "DisplayManager", "WindowManager", "ActivityTaskManager", "InputDispatcher", "AndroidRuntime", "Shizuku"
         )

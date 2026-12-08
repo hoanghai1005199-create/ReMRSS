@@ -40,7 +40,9 @@ _LOGCAT_LINE = re.compile(
     r"\s*(?P<level>[VDIWEAF])/((?P<tag>[^:\s]+)):\s*(?P<body>.*)$"
 )
 _ALLOWED_PACKAGE_PREFIX = "top.zainzh.rearscreen"
-_ALLOWED_APP_TAG_PREFIXES = ("ReMRSS", "MRSS")
+_ALLOWED_APP_TAG_PREFIXES = (
+    "ReMRSS", "MRSS", "RearScreen", "TaskService", "VirtualRear", "AiRearWallpaper", "RearCompatibility",
+)
 _ALLOWED_SYSTEM_TAGS = {
     "DisplayManager", "WindowManager", "ActivityTaskManager", "InputDispatcher",
     "AndroidRuntime", "Shizuku",

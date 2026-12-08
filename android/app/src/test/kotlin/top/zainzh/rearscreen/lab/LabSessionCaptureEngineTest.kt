@@ -40,6 +40,8 @@ class LabSessionCaptureEngineTest {
         val result = filter.filter(
             """
                 1800000000.100  123  123 I ReMRSS: rear display connected token=secret-token
+                1800000000.110  123  123 W AiRearWallpaper: apply failed pandora archive validation
+                1800000000.120  123  123 I RearCompatibility: launcher_candidates pandora ready
                 1800000000.125  126  126 top.zainzh.rearscreen.compat I Activity: rear route ready
                 1800000000.150  321  321 E com.example.shopping: private purchase history
                 1800000000.200  124  124 W DisplayManager: display state=ON IMEI=123456789012345 MAC=02:11:22:33:44:55
@@ -50,6 +52,8 @@ class LabSessionCaptureEngineTest {
         )
 
         assertTrue(result.text.contains("rear display connected"))
+        assertTrue(result.text.contains("apply failed pandora archive validation"))
+        assertTrue(result.text.contains("launcher_candidates pandora ready"))
         assertTrue(result.text.contains("REDACTED_CREDENTIAL"))
         assertTrue(result.text.contains("rear route ready"))
         assertTrue(result.text.contains("display state=ON"))

@@ -12,7 +12,9 @@ object LabRedactor {
 
     private val logcatLine = Regex("^(.*?)(?:(([A-Za-z0-9_]+\\.)+[A-Za-z0-9_.]+)?\\s*)?([VDIWEAF])/([^:\\s]+):\\s*(.*)$")
     private val allowedSystemTags = setOf("DisplayManager", "WindowManager", "ActivityTaskManager", "InputDispatcher", "AndroidRuntime", "Shizuku")
-    private val allowedAppTagPrefixes = listOf("ReMRSS", "MRSS")
+    private val allowedAppTagPrefixes = listOf(
+        "ReMRSS", "MRSS", "RearScreen", "TaskService", "VirtualRear", "AiRearWallpaper", "RearCompatibility"
+    )
     private val bareImei = Regex("(?<!\\d)\\d{15}(?!\\d)")
     private val bareMeid = Regex("(?<![A-Fa-f0-9])[A-Fa-f0-9]{14}(?![A-Fa-f0-9])")
 
