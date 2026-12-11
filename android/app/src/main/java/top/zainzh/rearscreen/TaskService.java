@@ -282,7 +282,12 @@ public class TaskService extends ITaskService.Stub {
         try {
             return virtualCast.startDisposableWallpaperCast(surface, path, host, density, component, owner,
                     gestures, viewport, compatibility, rotation, full, launchGate);
-        } catch (Exception e) { throw new IllegalStateException("Parked wallpaper cast: " + e, e); }
+        } catch (Exception e) {
+            // This endpoint has a single host caller. Return a bounded reason instead of
+            // depending on the exception text preserved by Binder.
+            Log.w(TAG, "Parked wallpaper cast failed type=" + e.getClass().getSimpleName());
+            return WallpaperLaunchFailure.fromException(e).toResult().toString();
+        }
     }
     @Override public String prepareRearVirtualCastReplacement(String previousId, long previousGeneration,
             long previousOwnerGeneration, String previousOwnerIdentity, int previousTask, int previousHost,

@@ -43,8 +43,8 @@ class AiRearWallpaperActivationActivity : Activity() {
         }
         fun showFeedback(message: Int) = RearWallpaperStandby.showFeedback(this, RearDisplay.id(), message)
         if (!AiRearWallpaperSupport.allowsShortcut(this)) {
-            recordStart(FailureDiagnostics.Outcome.REJECTED, FailureDiagnostics.Reason.PERMISSION_DENIED)
-            showFeedback(R.string.ai_rear_unlocked_blocked)
+            recordStart(FailureDiagnostics.Outcome.REJECTED, WallpaperLaunchFailure.LOCK.reason)
+            showFeedback(WallpaperLaunchFailure.LOCK.message)
             return
         }
         fun themeAvailable(): Boolean = tap.placement.modId?.let {
@@ -57,19 +57,20 @@ class AiRearWallpaperActivationActivity : Activity() {
         }
         val remote = TaskServiceManager.peekConnectedServiceForWallpaper()
         if (remote == null || !AiRearWallpaperSupport.launcherReady(this)) {
-            val feedback = if (TaskServiceManager.canConnect(this)) R.string.ai_rear_shortcuts_not_prepared
-                else R.string.ai_rear_shortcuts_connect
-            recordStart(FailureDiagnostics.Outcome.REJECTED,
-                if (TaskServiceManager.canConnect(this)) FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE
-                else FailureDiagnostics.Reason.SERVICE_DISCONNECTED)
-            showFeedback(feedback)
+            val failure = if (remote != null) WallpaperLaunchFailure.PREPARE
+                else WallpaperLaunchFailure.forUnavailableService(TaskServiceManager.state(this))
+            recordStart(FailureDiagnostics.Outcome.REJECTED, failure.reason)
+            showFeedback(failure.message)
             return
         }
         val stillBound = java.util.function.BooleanSupplier {
             runCatching { installations.isCurrent(tap) && themeAvailable() }.getOrDefault(false)
         }
-        val panel = runCatching { JSONObject(remote.rearDisplayState) }.getOrNull() ?: run {
-            recordStart(FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.UNKNOWN)
+        val panel = runCatching { JSONObject(remote.rearDisplayState) }.getOrElse {
+            val failure = if (!TaskServiceManager.isConnectedServiceCurrent(remote)) WallpaperLaunchFailure.DISCONNECTED
+                else WallpaperLaunchFailure.DISPLAY
+            recordStart(FailureDiagnostics.Outcome.FAILED, failure.reason)
+            showFeedback(failure.message)
             return
         }
         val rear = panel.optInt("selectedId", -1)
@@ -85,7 +86,7 @@ class AiRearWallpaperActivationActivity : Activity() {
                 val target = ComponentName.unflattenFromString(tile.component)
                 if (AiRearAppCatalog.isCastTarget(this, target, packageName))
                     RearWallpaperStandby.requestApp(rear, unique, target, remote, stillBound, operationId)
-                else R.string.ai_rear_shortcuts_app_failed
+                else WallpaperLaunchFailure.TARGET.message
             }
         }
         if (feedback == 0) {
@@ -93,7 +94,7 @@ class AiRearWallpaperActivationActivity : Activity() {
             // is not observable from this no-display callback.
             recordStart(FailureDiagnostics.Outcome.UNCONFIRMED, FailureDiagnostics.Reason.UNKNOWN)
         } else {
-            recordStart(FailureDiagnostics.Outcome.REJECTED, FailureDiagnostics.Reason.CAPABILITY_UNAVAILABLE)
+            recordStart(FailureDiagnostics.Outcome.REJECTED, WallpaperLaunchFailure.fromMessage(feedback).reason)
             RearWallpaperStandby.showFeedback(this, rear, feedback)
         }
     }

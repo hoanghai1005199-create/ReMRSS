@@ -492,12 +492,13 @@ final class RearVirtualCast {
             int rear = RearDisplay.requireId();
             ComponentName base = ComponentName.unflattenFromString(
                     java.util.Objects.toString(service.getTaskBaseComponent(host, rear), ""));
-            if (!AiRearWallpaperSupport.launcherSupported() || target == null
-                    || !AiRearAppCatalog.isCastTarget(RearSystemBridge.systemContext(), target, BuildConfig.APPLICATION_ID)
+            if (!AiRearWallpaperSupport.launcherSupported()
                     || !new ComponentName(BuildConfig.APPLICATION_ID,
                             "top.zainzh.rearscreen.VirtualRearHostActivity").equals(base)
                     || !(BuildConfig.APPLICATION_ID + ":" + host).equals(service.getForegroundAppOnDisplay(rear)))
-                throw new SecurityException("parked_wallpaper_host_or_target_mismatch");
+                throw new WallpaperLaunchFailure.Rejected(WallpaperLaunchFailure.PREPARE);
+            if (target == null || !AiRearAppCatalog.isCastTarget(RearSystemBridge.systemContext(), target, BuildConfig.APPLICATION_ID))
+                throw new WallpaperLaunchFailure.Rejected(WallpaperLaunchFailure.TARGET);
             if (current != null || !"stopped".equals(new JSONObject(input.status()).optString("state")))
                 throw new IllegalStateException("parked_wallpaper_cast_or_input_busy");
             if (!wallpaperLaunchGate.isCurrent())
@@ -908,11 +909,17 @@ final class RearVirtualCast {
                 wallpaperTouch.requireCurrent();
             }
             String displayName = RearVirtualIme.DISPLAY_NAME_PREFIX + id;
-            createOutputDisplay(displayName);
-            // Apply the resolved orientation before moving the task or enabling hardware input.
-            ensureControlledStartCurrent("before_rotation");
-            applyDisplayRotation();
-            ensureControlledStartCurrent("after_rotation");
+            try {
+                createOutputDisplay(displayName);
+                // Apply the resolved orientation before moving the task or enabling hardware input.
+                ensureControlledStartCurrent("before_rotation");
+                applyDisplayRotation();
+                ensureControlledStartCurrent("after_rotation");
+            } catch (Exception displayFailure) {
+                if (disposableWallpaperCast)
+                    throw new WallpaperLaunchFailure.Rejected(WallpaperLaunchFailure.DISPLAY, displayFailure);
+                throw displayFailure;
+            }
             // Acquire before the target enters the virtual display. The independent process
             // restores its mirror entry even if this Shizuku service is killed abruptly.
             ensureControlledStartCurrent("before_freeze_guard");
