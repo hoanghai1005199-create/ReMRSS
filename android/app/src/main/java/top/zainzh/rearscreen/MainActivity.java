@@ -390,17 +390,10 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                         if (actualBackend != null)
                             report.put("actualBackend", actualBackend.name().toLowerCase(java.util.Locale.ROOT));
                         else report.put("actualBackendAvailable", false);
-                        if (taskService != null) {
-                            try {
-                                report.put("capabilities", CompatibilityDiagnosticsExport.project(
-                                        new org.json.JSONObject(taskService.getCompatibilityDiagnostics())));
-                            } catch (Exception e) { report.put("serviceError", "unavailable"); }
-                        } else report.put("serviceError", "unavailable");
-                        org.json.JSONObject failures = FailureDiagnostics.report(this);
-                        if (report.has("serviceError")) failures.getJSONArray("knownGaps")
-                                .put("control_service_snapshot_unavailable");
-                        report.put("failureRecords", failures);
-                        result.success(report.toString());
+                        CompatibilityDiagnosticsReport.ServiceSource service = taskService == null
+                                ? null : () -> taskService.getCompatibilityDiagnostics();
+                        result.success(CompatibilityDiagnosticsReport.serialize(report, FailureDiagnostics.report(this),
+                                service, getPackageName(), ProcessExitDiagnostics.source(this)));
                         } catch (Exception e) { result.error("DIAGNOSTICS", "unavailable", null); }
                         break;
                     }
