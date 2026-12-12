@@ -75,7 +75,16 @@ final class RearWallpaperStandby {
     private final Runnable focusDeadline = this::activationTimedOut;
     private final ServiceConnection standbyConnection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) { }
-        @Override public void onServiceDisconnected(ComponentName name) { retire("service_disconnected"); }
+        @Override public void onServiceDisconnected(ComponentName name) {
+            if (phase == Phase.ACTIVATING || (phase == Phase.PRESENTING && wallpaperOperationId != null)
+                    || phase == Phase.PICKING) {
+                if (phase == Phase.PICKING) recordPickerLoadFailure(WallpaperLaunchFailure.DISCONNECTED);
+                else recordWallpaperStart(FailureDiagnostics.Outcome.FAILED, WallpaperLaunchFailure.DISCONNECTED.reason);
+                wallpaperOperationId = null;
+                showFeedback(host, rear, WallpaperLaunchFailure.DISCONNECTED.message);
+            }
+            retire("service_disconnected");
+        }
     };
 
     private RearWallpaperStandby(VirtualRearHostActivity host, int rear) {
@@ -101,7 +110,7 @@ final class RearWallpaperStandby {
     @StringRes
     static int requestApp(int rear, String unique, ComponentName target, ITaskService remote,
                           BooleanSupplier bindingCurrent, String operationId) {
-        if (target == null) return reject("parked_target_unavailable", R.string.ai_rear_shortcuts_app_failed);
+        if (target == null) return reject("parked_target_unavailable", WallpaperLaunchFailure.TARGET.message);
         return request(rear, unique, target, remote, bindingCurrent, operationId);
     }
 
@@ -127,18 +136,23 @@ final class RearWallpaperStandby {
             return reject("parked_cast_unlocked_blocked", R.string.ai_rear_unlocked_blocked);
         if (!RearCastMode.useVirtual(probe.host))
             return reject("parked_virtual_disabled", R.string.ai_rear_shortcuts_virtual);
-        if (!enabled(probe.host)
-                || !TaskServiceManager.isConnectedServiceCurrent(remote) || !bindingCurrent.getAsBoolean())
-            return reject("parked_cast_unavailable", R.string.ai_rear_shortcuts_not_prepared);
+        if (!TaskServiceManager.isConnectedServiceCurrent(remote))
+            return reject("parked_cast_service_disconnected", WallpaperLaunchFailure.DISCONNECTED.message);
+        if (!enabled(probe.host) || !bindingCurrent.getAsBoolean())
+            return reject("parked_cast_unavailable", WallpaperLaunchFailure.PREPARE.message);
         try {
             RearDisplayCastOccupancy.Result entry =
                     RearDisplayCastOccupancy.query(remote, HOST_PACKAGE, rear);
+            if (entry.disposition == RearDisplayCastOccupancy.OwnerDisposition.UNKNOWN)
+                return reject("parked_cast_occupancy_unknown", WallpaperLaunchFailure.OCCUPANCY_UNKNOWN.message);
+            if (entry.disposition == RearDisplayCastOccupancy.OwnerDisposition.EMPTY)
+                return reject("parked_cast_launcher_unavailable", WallpaperLaunchFailure.PREPARE.message);
             if (entry.disposition != RearDisplayCastOccupancy.OwnerDisposition.SYSTEM_LAUNCHER)
-                return reject("parked_cast_rear_busy", R.string.ai_rear_shortcuts_rear_busy);
+                return reject("parked_cast_rear_busy", WallpaperLaunchFailure.BUSY.message);
             if (returningToGrid) {
                 if (probe.pendingActivation != null) return 0;
                 if (probe.host.getDisplay().getState() != Display.STATE_ON)
-                    return reject("parked_cast_state_changed", R.string.ai_rear_shortcuts_app_failed);
+                    return reject("parked_cast_state_changed", WallpaperLaunchFailure.DISPLAY_CHANGED.message);
                 probe.pendingActivation = new PendingActivation(rear, unique, target, remote, bindingCurrent, operationId);
                 Log.i(TAG, "resume_queued_after_handoff task=" + probe.host.getTaskId());
                 return 0;
@@ -150,7 +164,7 @@ final class RearWallpaperStandby {
                 if (!AiRearWallpaperSupport.allowsShortcut(probe.host))
                     return reject("parked_cast_unlocked_blocked", R.string.ai_rear_unlocked_blocked);
                 if (probe.host.getDisplay().getState() != Display.STATE_ON)
-                    return reject("parked_cast_state_changed", R.string.ai_rear_shortcuts_app_failed);
+                    return reject("parked_cast_state_changed", WallpaperLaunchFailure.DISPLAY_CHANGED.message);
                 probe.target = target;
                 probe.wallpaperOperationId = operationId;
                 probe.authority = remote;
@@ -166,8 +180,10 @@ final class RearWallpaperStandby {
             }
         } catch (Exception failed) {
             Log.w(TAG, "move_to_front_error type=" + failed.getClass().getSimpleName());
+            probe.wallpaperOperationId = null;
             probe.retire("move_to_front_error");
-            return R.string.ai_rear_shortcuts_app_failed;
+            return !TaskServiceManager.isConnectedServiceCurrent(remote)
+                    ? WallpaperLaunchFailure.DISCONNECTED.message : WallpaperLaunchFailure.fromException(failed).message;
         }
         probe.retire("own_task_missing");
         return R.string.ai_rear_shortcuts_not_prepared;
@@ -181,14 +197,20 @@ final class RearWallpaperStandby {
             park();
         } else if (phase == Phase.ACTIVATING) {
             main.removeCallbacks(focusDeadline);
-            if (!requestBound() || VirtualRearHostActivity.instance != null) {
+            boolean bound = requestBound();
+            if (!bound || VirtualRearHostActivity.instance != null) {
+                WallpaperLaunchFailure failure = !TaskServiceManager.isConnectedServiceCurrent(authority)
+                        ? WallpaperLaunchFailure.DISCONNECTED : bound ? WallpaperLaunchFailure.BUSY : WallpaperLaunchFailure.PREPARE;
+                recordWallpaperStart(FailureDiagnostics.Outcome.REJECTED, failure.reason);
+                wallpaperOperationId = null;
+                if (bound || failure == WallpaperLaunchFailure.DISCONNECTED) showFeedback(host, rear, failure.message);
                 retire("parked_request_stale_before_focus");
                 return;
             }
             if (!AiRearWallpaperSupport.allowsShortcut(host)) { denyAndPark(); return; }
             Log.i(TAG, "same_task_focused locked=" + locked(host) + " display=" + rear + " task=" + host.getTaskId()
                     + " source=" + source());
-            if (fromAppList) openPicker(false);
+            if (fromAppList) openPicker(0);
             else startTarget(target);
         } else if (phase == Phase.PARKED) {
             retire("unsolicited_focus");
@@ -207,14 +229,20 @@ final class RearWallpaperStandby {
 
     private void activationTimedOut() {
         if (phase != Phase.ACTIVATING) return;
-        recordWallpaperStart(FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.TIMEOUT);
-        if (requestBound()) showFeedback(host, rear, AiRearWallpaperSupport.allowsShortcut(host)
-                ? R.string.ai_rear_shortcuts_app_failed : R.string.ai_rear_unlocked_blocked);
+        boolean bound = requestBound();
+        WallpaperLaunchFailure failure = !TaskServiceManager.isConnectedServiceCurrent(authority)
+                ? WallpaperLaunchFailure.DISCONNECTED : !bound ? WallpaperLaunchFailure.PREPARE
+                : !AiRearWallpaperSupport.allowsShortcut(host) ? WallpaperLaunchFailure.LOCK : WallpaperLaunchFailure.TIMEOUT;
+        recordWallpaperStart(FailureDiagnostics.Outcome.FAILED, failure.reason);
+        wallpaperOperationId = null;
+        if (bound || failure == WallpaperLaunchFailure.DISCONNECTED) showFeedback(host, rear, failure.message);
         retire("no_rear_focus");
     }
 
     private void denyAndPark() {
-        showFeedback(host, rear, R.string.ai_rear_unlocked_blocked);
+        recordWallpaperStart(FailureDiagnostics.Outcome.REJECTED, WallpaperLaunchFailure.LOCK.reason);
+        wallpaperOperationId = null;
+        showFeedback(host, rear, WallpaperLaunchFailure.LOCK.message);
         host.showWallpaperStandbyWindow();
         clearAndPark();
     }
@@ -227,24 +255,42 @@ final class RearWallpaperStandby {
         host.initializePreparedWallpaperCast(component);
     }
 
-    private void openPicker(boolean failed) {
+    private void openPicker(@StringRes int failureMessage) {
         phase = Phase.PICKING;
-        host.showWallpaperAppPicker(authority, fromAppList, failed, this::dismissPicker, this::chooseApp);
+        host.showWallpaperAppPicker(authority, fromAppList, failureMessage, this::dismissPicker,
+                this::chooseApp, this::recordPickerLoadFailure);
         Log.i(TAG, "picker_visible task=" + host.getTaskId() + " display=" + rear + " source=" + source()
-                + " failed=" + failed + " locked=" + locked(host));
+                + " failed=" + (failureMessage != 0) + " locked=" + locked(host));
     }
 
-    private boolean chooseApp(ComponentName app) {
-        if (phase != Phase.PICKING || !fromAppList || !requestBound() || !onRear()
-                || !host.hasWindowFocus() || !AiRearAppCatalog.isCastTarget(host, app, HOST_PACKAGE)) return false;
-        if (!AiRearWallpaperSupport.allowsShortcut(host)) {
-            denyAndPark();
-            return true; // The rear hint handled the tap; don't also render the generic picker error.
+    private void recordPickerLoadFailure(WallpaperLaunchFailure failure) {
+        if (phase != Phase.PICKING) return; // Ignore a late list result after selection or dismissal.
+        String id = wallpaperOperationId != null ? wallpaperOperationId : java.util.UUID.randomUUID().toString();
+        failure.record(host.getApplicationContext(), id, FailureDiagnostics.Outcome.FAILED);
+        wallpaperOperationId = null;
+    }
+
+    private int chooseApp(ComponentName app) {
+        if (phase != Phase.PICKING || !fromAppList) return 0; // Ignore a queued tap after selection.
+        if (wallpaperOperationId == null) wallpaperOperationId = java.util.UUID.randomUUID().toString();
+        WallpaperLaunchFailure failure = null;
+        if (!TaskServiceManager.isConnectedServiceCurrent(authority)) failure = WallpaperLaunchFailure.DISCONNECTED;
+        else if (!requestBound() || !onRear() || !host.hasWindowFocus()) failure = WallpaperLaunchFailure.PREPARE;
+        else if (!AiRearAppCatalog.isCastTarget(host, app, HOST_PACKAGE)) failure = WallpaperLaunchFailure.TARGET;
+        else if (!AiRearWallpaperSupport.allowsShortcut(host)) failure = WallpaperLaunchFailure.LOCK;
+        if (failure != null) {
+            failure.record(host.getApplicationContext(), wallpaperOperationId, FailureDiagnostics.Outcome.REJECTED);
+            wallpaperOperationId = null;
+            if (failure == WallpaperLaunchFailure.LOCK) {
+                denyAndPark();
+                return 0;
+            }
+            return failure.message;
         }
         Log.i(TAG, "picker_selected task=" + host.getTaskId() + " package=" + app.getPackageName()
                 + " locked=" + locked(host));
         startTarget(app);
-        return true;
+        return 0;
     }
 
     private void dismissPicker() {
@@ -254,15 +300,25 @@ final class RearWallpaperStandby {
         clearAndPark();
     }
 
-    void afterStartFailure() {
-        if (phase != Phase.PRESENTING || !requestBound()) {
+    void afterStartFailure(WallpaperLaunchFailure failure, boolean reusable) {
+        if (phase != Phase.PRESENTING) {
             retire("parked_start_recovery_stale");
             return;
         }
-        recordWallpaperStart(FailureDiagnostics.Outcome.FAILED, FailureDiagnostics.Reason.UNKNOWN);
-        if (!AiRearWallpaperSupport.allowsShortcut(host)) { denyAndPark(); return; }
+        boolean bound = requestBound();
+        boolean mayReuse = reusable && bound;
+        if (mayReuse && !AiRearWallpaperSupport.allowsShortcut(host)) {
+            denyAndPark();
+            return;
+        }
+        recordWallpaperStart(FailureDiagnostics.Outcome.FAILED, failure.reason);
         wallpaperOperationId = null;
-        openPicker(true);
+        if (!mayReuse) {
+            if (bound || failure == WallpaperLaunchFailure.DISCONNECTED) showFeedback(host, rear, failure.message);
+            retire("parked_start_recovery_stale");
+            return;
+        }
+        openPicker(failure.message);
     }
 
     void afterCancelledStart() {
@@ -303,7 +359,11 @@ final class RearWallpaperStandby {
         if (next != null && SystemClock.uptimeMillis() - next.acceptedAt < 4_500) {
             int feedback = request(next.rear, next.unique, next.target, next.remote, next.bindingCurrent,
                     next.operationId);
-            if (feedback != 0) showFeedback(host, rear, feedback);
+            if (feedback != 0) {
+                WallpaperLaunchFailure.fromMessage(feedback).record(host.getApplicationContext(),
+                        next.operationId, FailureDiagnostics.Outcome.REJECTED);
+                showFeedback(host, rear, feedback);
+            }
         }
     }
 
@@ -392,12 +452,18 @@ final class RearWallpaperStandby {
 
     // Worker: run immediately before this round's dedicated Shizuku start transaction.
     void requireColdStart(ITaskService remote) throws Exception {
+        if (!TaskServiceManager.isConnectedServiceCurrent(remote))
+            throw new WallpaperLaunchFailure.Rejected(WallpaperLaunchFailure.DISCONNECTED);
+        if (!AiRearWallpaperSupport.allowsShortcut(host))
+            throw new WallpaperLaunchFailure.Rejected(WallpaperLaunchFailure.LOCK);
         if (!windowFocused || !isCurrentStart(remote))
-            throw new IllegalStateException("parked_cast_authority_or_lock_changed");
+            throw new WallpaperLaunchFailure.Rejected(WallpaperLaunchFailure.PREPARE);
         JSONObject panel = new JSONObject(remote.getRearDisplayState());
         if (panel.optInt("selectedId", -1) != rear || !rearUnique.equals(panel.optString("selectedUnique")))
             throw new IllegalStateException("parked_cast_display_changed");
         RearDisplayCastOccupancy.Result entry = RearDisplayCastOccupancy.query(remote, HOST_PACKAGE, rear);
+        if (entry.disposition == RearDisplayCastOccupancy.OwnerDisposition.UNKNOWN)
+            throw new WallpaperLaunchFailure.Rejected(WallpaperLaunchFailure.OCCUPANCY_UNKNOWN);
         if (entry.disposition != RearDisplayCastOccupancy.OwnerDisposition.HOST
                 || !(HOST_PACKAGE + ":" + host.getTaskId()).equals(entry.foreground))
             throw new IllegalStateException("parked_cast_host_not_foreground");

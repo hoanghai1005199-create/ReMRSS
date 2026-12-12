@@ -714,7 +714,7 @@ class AiRearWallpaperStudioUiTest {
                         Box(Modifier.fillMaxSize().background(AppPalette.background()), contentAlignment = Alignment.Center) {
                             Box(Modifier.size(347.dp, 212.dp).testTag("ai_rear_shelf_fixture")) {
                                 AiRearAppShelf(RearCastViewport.safe(976, 596, 0, 450, 296, 0, 0, 0),
-                                    apps, loadFailed = false, selectionFailed = false, dismiss = { closed = true }) {
+                                    apps, loadMessage = 0, selectionMessage = 0, dismiss = { closed = true }) {
                                     selected = it.component
                                 }
                             }
@@ -734,6 +734,42 @@ class AiRearWallpaperStudioUiTest {
             compose.onNodeWithTag(unavailableTag).assertIsNotEnabled()
             compose.onNodeWithTag("ai_rear_shelf_back").performClick()
             assertEquals(true, closed)
+        }
+    }
+
+    @Test fun rearShelfReplacesAnOldFailureOnRetryAndKeepsBackAvailable() {
+        val app = AiRearApp("fixture.app/.Main", "Fixture", true)
+        val selectionMessage = mutableStateOf(R.string.ai_rear_launch_target)
+        val loadMessage = mutableStateOf(0)
+        var selections = 0
+        var closed = false
+        ActivityScenario.launch(ComposeTestHostActivity::class.java).use { scene ->
+            var targetText = ""
+            var timeoutText = ""
+            var disconnectedText = ""
+            scene.onActivity { activity ->
+                targetText = activity.getString(R.string.ai_rear_launch_target)
+                timeoutText = activity.getString(R.string.ai_rear_launch_timeout)
+                disconnectedText = activity.getString(R.string.ai_rear_launch_disconnected)
+                present(activity, dark = true, pageWindow = false) {
+                    AiRearAppShelf(null, listOf(app), loadMessage.value, selectionMessage.value,
+                        dismiss = { closed = true }) {
+                        selections++
+                        selectionMessage.value = R.string.ai_rear_launch_timeout
+                    }
+                }
+            }
+            compose.onNodeWithText(targetText).assertIsDisplayed()
+            compose.onNodeWithTag("ai_rear_shelf_${app.component}").performTouchInput { click(center) }
+            compose.onNodeWithText(timeoutText).assertIsDisplayed()
+            assertEquals(0, compose.onAllNodesWithText(targetText).fetchSemanticsNodes().size)
+            assertEquals(1, selections)
+            compose.runOnIdle { loadMessage.value = R.string.ai_rear_launch_disconnected }
+            compose.onNodeWithText(disconnectedText).assertIsDisplayed()
+            assertEquals(0, compose.onAllNodesWithText(timeoutText).fetchSemanticsNodes().size)
+            assertEquals(0, compose.onAllNodesWithTag("ai_rear_shelf_grid").fetchSemanticsNodes().size)
+            compose.onNodeWithTag("ai_rear_shelf_back").performClick()
+            assertTrue(closed)
         }
     }
 
@@ -764,7 +800,7 @@ class AiRearWallpaperStudioUiTest {
                         Box(Modifier.fillMaxSize().background(AppPalette.background()), contentAlignment = Alignment.Center) {
                             Box(Modifier.size(347.dp, 212.dp)) {
                                 AiRearAppShelf(RearCastViewport.safe(976, 596, 0, 450, 296, 0, 0, 0),
-                                    apps, loadFailed = false, selectionFailed = false, dismiss = { closed = true },
+                                    apps, loadMessage = 0, selectionMessage = 0, dismiss = { closed = true },
                                     backDispatcher = activity.onBackPressedDispatcher) { launched = it.component }
                             }
                         }
@@ -902,12 +938,19 @@ class AiRearWallpaperStudioUiTest {
             val apps = AiRearAppCatalog.forRearShelf(context)
             assertEquals(catalog.filterNot { hidden && it.packageName == app.packageName }, apps)
             ActivityScenario.launch(ComposeTestHostActivity::class.java).use { scene ->
+                var attempts = 0
                 scene.onActivity { activity ->
                     val remote = object : ITaskService.Default() {
                         override fun getRearCastViewport() =
                             RearCastGeometry.encode(RearCastViewport.safe(976, 596, 0, 450, 0, 0, 0, 0))
                     }
-                    activity.setContentView(AiRearAppPickerView.create(activity, remote, true, false, {}, { true }))
+                    activity.setContentView(AiRearAppPickerView.create(activity, remote, true, 0, {}, {
+                        when (++attempts) {
+                            1 -> R.string.ai_rear_launch_target
+                            2 -> R.string.ai_rear_launch_timeout
+                            else -> 0
+                        }
+                    }, {}))
                 }
                 val grid = compose.onNodeWithTag("ai_rear_shelf_grid")
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("ai_rear_shelf_grid").fetchSemanticsNodes().isNotEmpty() }
@@ -923,6 +966,18 @@ class AiRearWallpaperStudioUiTest {
                     compose.onNodeWithTag("app_alphabet_choices").performScrollToKey(group.letter)
                     letter.performClick()
                     target.assertIsDisplayed()
+                    val targetText = context.getString(R.string.ai_rear_launch_target)
+                    val timeoutText = context.getString(R.string.ai_rear_launch_timeout)
+                    target.performTouchInput { click(center) }
+                    compose.onNodeWithText(targetText).assertIsDisplayed()
+                    grid.performScrollToNode(hasTestTag("ai_rear_shelf_" + app.component))
+                    target.performTouchInput { click(center) }
+                    compose.onNodeWithText(timeoutText).assertIsDisplayed()
+                    compose.onNodeWithText(targetText).assertDoesNotExist()
+                    grid.performScrollToNode(hasTestTag("ai_rear_shelf_" + app.component))
+                    target.performTouchInput { click(center) }
+                    compose.onNodeWithText(timeoutText).assertDoesNotExist()
+                    assertEquals(3, attempts)
                 }
             }
         }

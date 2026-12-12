@@ -72,7 +72,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.function.Predicate
+import java.util.function.ToIntFunction
+import java.util.function.Consumer
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -87,11 +88,11 @@ internal object AiRearAppPickerView {
     private data class Content(val area: RearCastViewport, val apps: List<AiRearApp>)
 
     @JvmStatic
-    fun create(host: ComponentActivity, remote: ITaskService, showApps: Boolean, launchFailed: Boolean,
-        dismiss: Runnable, select: Predicate<ComponentName>): ComposeView = host.miuixComposeView {
+    fun create(host: ComponentActivity, remote: ITaskService, showApps: Boolean, initialFailure: Int,
+        dismiss: Runnable, select: ToIntFunction<ComponentName>, onLoadFailure: Consumer<WallpaperLaunchFailure>): ComposeView = host.miuixComposeView {
         var content by remember { mutableStateOf<Content?>(null) }
-        var loadFailed by remember { mutableStateOf(false) }
-        var selectionFailed by remember { mutableStateOf(launchFailed) }
+        var loadFailure by remember { mutableStateOf(0) }
+        var selectionMessage by remember { mutableStateOf(initialFailure) }
         LaunchedEffect(Unit) {
             if (!showApps) {
                 // A launch failure needs a working back action even if the service is unavailable.
@@ -103,17 +104,21 @@ internal object AiRearAppPickerView {
                     runCatching { Content(RearCastGeometry.decode(remote.rearCastViewport), AiRearAppCatalog.forRearShelf(host)) }
                 }
                 content = result.getOrNull()
-                loadFailed = result.isFailure
+                if (result.isFailure) {
+                    val failure = if (!TaskServiceManager.isConnectedServiceCurrent(remote)) WallpaperLaunchFailure.DISCONNECTED
+                        else WallpaperLaunchFailure.LIST
+                    loadFailure = failure.message
+                    onLoadFailure.accept(failure)
+                }
             }
         }
         if (showApps) {
-            AiRearAppShelf(content?.area, content?.apps, loadFailed, selectionFailed,
+            AiRearAppShelf(content?.area, content?.apps, loadFailure, selectionMessage,
                 dismiss::run, backDispatcher = host.onBackPressedDispatcher) {
-                val component = ComponentName.unflattenFromString(it.component)
-                if (component == null || !select.test(component)) selectionFailed = true
+                selectionMessage = select.applyAsInt(ComponentName.unflattenFromString(it.component))
             }
         } else {
-            AiRearLaunchFeedback(content?.area, R.string.ai_rear_app_open_error,
+            AiRearLaunchFeedback(content?.area, initialFailure.takeIf { it != 0 } ?: R.string.ai_rear_app_open_error,
                 R.string.ai_rear_back_to_wallpaper, dismiss::run)
         }
     }
@@ -128,7 +133,7 @@ private fun RearCastViewport?.safeInsets(): WindowInsets? = this?.let {
 }
 
 @Composable internal fun AiRearAppShelf(
-    area: RearCastViewport?, apps: List<AiRearApp>?, loadFailed: Boolean, selectionFailed: Boolean,
+    area: RearCastViewport?, apps: List<AiRearApp>?, loadMessage: Int, selectionMessage: Int,
     dismiss: () -> Unit, backDispatcher: OnBackPressedDispatcher? = null, select: (AiRearApp) -> Unit,
 ) {
     val animate = remember { ValueAnimator.areAnimatorsEnabled() }
@@ -167,7 +172,7 @@ private fun RearCastViewport?.safeInsets(): WindowInsets? = this?.let {
         .windowInsetsPadding(area.safeInsets() ?: WindowInsets.displayCutout).padding(horizontal = 10.dp)) {
         val shelfHeight = constraints.maxHeight
         val cellWidth = 68.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
-        val indexAvailable = letters.size > 1 && !loadFailed
+        val indexAvailable = letters.size > 1 && loadMessage == 0
         Box(Modifier.fillMaxSize().testTag("ai_rear_shelf").graphicsLayer {
             transformOrigin = TransformOrigin(1f, 1f) // The bottom-right tile opens this surface.
             alpha = .82f + .18f * reveal.value
@@ -189,9 +194,9 @@ private fun RearCastViewport?.safeInsets(): WindowInsets? = this?.let {
                 if (choosingLetter && indexAvailable) {
                     AppAlphabetChoices(letters, ::jump, Modifier.weight(1f))
                 } else {
-                    if (selectionFailed) ShelfStatus(R.string.ai_rear_app_open_error)
+                    if (loadMessage == 0 && selectionMessage != 0) ShelfStatus(selectionMessage)
                     when {
-                        loadFailed -> if (!selectionFailed) ShelfStatus(R.string.ai_rear_app_open_error)
+                        loadMessage != 0 -> ShelfStatus(loadMessage)
                         apps == null -> ShelfStatus(R.string.ai_rear_list_loading)
                         catalog.isEmpty() -> ShelfStatus(R.string.ai_rear_list_empty)
                         else -> LazyVerticalGrid(GridCells.Adaptive(cellWidth), Modifier.fillMaxWidth().weight(1f)

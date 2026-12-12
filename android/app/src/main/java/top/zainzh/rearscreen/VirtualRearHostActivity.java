@@ -1452,12 +1452,13 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
         setContentView(new FrameLayout(this));
     }
 
-    void showWallpaperAppPicker(ITaskService remote, boolean showApps, boolean launchFailed,
-                                Runnable dismiss, java.util.function.Predicate<ComponentName> choose) {
+    void showWallpaperAppPicker(ITaskService remote, boolean showApps, int failureMessage,
+                                Runnable dismiss, java.util.function.ToIntFunction<ComponentName> choose,
+                                java.util.function.Consumer<WallpaperLaunchFailure> onLoadFailure) {
         detachWallpaperPicker();
         getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         getWindow().setDecorFitsSystemWindows(false);
-        wallpaperPicker = AiRearAppPickerView.create(this, remote, showApps, launchFailed, dismiss, choose);
+        wallpaperPicker = AiRearAppPickerView.create(this, remote, showApps, failureMessage, dismiss, choose, onLoadFailure);
         setContentView(wallpaperPicker);
         getWindow().getInsetsController().hide(WindowInsets.Type.systemBars());
         wallpaperPickerBack = new androidx.activity.OnBackPressedCallback(true) {
@@ -1799,6 +1800,10 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
                             operationId, ownerGeneration, ownerIdentity, sourceActionGate);
                 }
                 JSONObject state = new JSONObject(status);
+                if (probe != null) {
+                    WallpaperLaunchFailure failure = WallpaperLaunchFailure.fromResult(state);
+                    if (failure != null) throw new WallpaperLaunchFailure.Rejected(failure);
+                }
                 if (operationId != null && cancelledControlledOperations.contains(operationId)) {
                     String id = state.optString("id");
                     if (!id.isEmpty() && operationId.equals(state.optString("coordinatorOperationId"))
@@ -2011,6 +2016,8 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
             return;
         }
         // A rejected app need not consume the prepared task. Only reuse it if the backend is clean.
+        WallpaperLaunchFailure failure = e instanceof RemoteException && !TaskServiceManager.isConnectedServiceCurrent(service)
+                ? WallpaperLaunchFailure.DISCONNECTED : WallpaperLaunchFailure.fromException(e);
         worker.execute(() -> {
             boolean clean = false;
             try {
@@ -2026,10 +2033,14 @@ public final class VirtualRearHostActivity extends androidx.activity.ComponentAc
             final boolean reusable = clean;
             main.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                if (!reusable) { probe.retire("parked_start_cleanup_unverified"); return; }
+                if (!reusable) {
+                    if (cancelled) probe.retire("parked_start_cleanup_unverified");
+                    else probe.afterStartFailure(failure, false);
+                    return;
+                }
                 resetPresentationForWallpaperStandby();
                 if (cancelled) probe.afterCancelledStart();
-                else probe.afterStartFailure();
+                else probe.afterStartFailure(failure, true);
             });
         });
     }
