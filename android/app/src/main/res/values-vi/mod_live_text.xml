@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mod_live_text_start">Bắt đầu hiện chữ</string>
+    <string name="mod_live_text_opening">Đang kết nối…</string>
+    <string name="mod_live_text_stop">Dừng hiện chữ</string>
+    <string name="mod_live_text_input">Gõ vào đây</string>
+    <string name="mod_live_text_idle_hint">Bắt đầu để hiện chữ bạn gõ lên màn sau.</string>
+    <string name="mod_live_text_editing_hint">Chỉ chữ đã gõ xong mới hiện trên màn sau.</string>
+    <string name="mod_live_text_limit">%1$d / %2$d</string>
+    <string name="mod_live_text_rear_idle">Bắt đầu gõ từ trang Mod.</string>
+</resources>

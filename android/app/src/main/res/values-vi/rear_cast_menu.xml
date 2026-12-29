@@ -1,0 +1,11 @@
+<resources>
+    <string name="rear_cast_menu_exit">Dừng chiếu</string>
+    <string name="rear_cast_menu_left">Xoay trái</string>
+    <string name="rear_cast_menu_right">Xoay phải</string>
+    <string name="rear_cast_menu_failed">Xoay thất bại. Thử lại.</string>
+    <string name="rear_cast_menu_full">Dùng toàn màn</string>
+    <string name="rear_cast_menu_avoid_camera">Tránh vùng camera</string>
+    <string name="rear_cast_menu_rotating">Đang xoay…</string>
+    <string name="rear_cast_menu_resizing">Đang đổi vùng hiển thị…</string>
+    <string name="rear_cast_menu_viewport_failed">Không đổi được vùng hiển thị. Đang dừng chiếu.</string>
+</resources>

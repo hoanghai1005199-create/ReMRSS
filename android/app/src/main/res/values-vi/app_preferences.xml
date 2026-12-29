@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_preferences_title">Tùy chọn ứng dụng</string>
+    <string name="recents_hide_title">Ẩn khỏi đa nhiệm</string>
+    <string name="recents_visibility_summary">Chỉ ảnh hưởng thẻ chính của Yingqiao. Cài đặt chạy nền giữ nguyên.</string>
+    <string name="recents_update_unavailable">Không đổi được. Mở Yingqiao từ màn hình chính rồi thử lại.</string>
+    <string name="app_animation_speed">Tốc độ hiệu ứng</string>
+    <string name="app_animation_elegant">Chậm rãi</string>
+    <string name="app_animation_balanced">Cân bằng</string>
+    <string name="app_animation_fast">Nhanh</string>
+</resources>

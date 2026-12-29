@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="community_retry">Thử lại</string>
+    <string name="community_loading">Đang tải Mod cộng đồng…</string>
+    <string name="community_empty">Chưa có Mod nào.</string>
+    <string name="community_list_error">Không truy cập được danh mục cộng đồng.</string>
+    <string name="community_download_error">Không tải hoặc xác minh được phiên bản này. Chưa cài gì.</string>
+    <string name="community_downloading">Đang tải…</string>
+    <string name="community_install">Cài đặt</string>
+    <string name="community_update">Cập nhật</string>
+    <string name="community_installed">Đã cài</string>
+    <string name="community_incompatible">Phiên bản không tương thích</string>
+    <string name="community_other_author">Khác tác giả</string>
+    <string name="community_submit">Đăng Mod trên GitHub</string>
+    <string name="community_no_browser">Không có trình duyệt</string>
+</resources>

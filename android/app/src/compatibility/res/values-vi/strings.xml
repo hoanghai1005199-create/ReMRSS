@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name_compatibility">Yingqiao Lab</string>
+    <string name="lab_disclaimer_title">Directed compatibility testing</string>
+    <string name="lab_disclaimer_body">This local build is for directed compatibility testing. Sample ZIPs stay on this device, are excluded from Android backup, and are never uploaded automatically. Canceling Share leaves the ZIP in Recent, where you can delete it.</string>
+    <string name="lab_probe_preview_privacy">Expand files to review their exported content. Optional screenshots are off by default and can be previewed here. Canceling Share leaves the ZIP in Recent, where you can delete it.</string>
+    <string name="lab_bundle_image_preview_unavailable">This image cannot be previewed. Check the screenshot on the device before sharing.</string>
+    <string name="lab_updates_disabled_summary">Lab build: formal release updates are disabled</string>
+</resources>

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mod_review_install_title">Cài %1$s</string>
+    <string name="mod_review_update_title">Cập nhật %1$s</string>
+    <string name="mod_review_install_identity">%1$s · %2$s</string>
+    <string name="mod_review_versions">%1$s → %2$s</string>
+    <string name="mod_review_required">Cần: %1$s</string>
+    <string name="mod_review_required_changes">Yêu cầu mới: %1$s</string>
+    <string name="mod_review_optional">Tùy chọn</string>
+    <string name="mod_review_optional_changes">Quyền mới hoặc đã đổi</string>
+    <string name="mod_review_optional_technical">Tùy chọn: %1$s</string>
+    <string name="mod_review_grant_changed">Trước đây đã cho phép. Hãy chọn lại.</string>
+    <string name="mod_review_revoked">Sau khi cập nhật, Mod mất quyền: %1$s</string>
+    <string name="mod_review_rear_description">Mở Mod này trên màn sau.</string>
+    <string name="mod_review_show_details">Xem chi tiết</string>
+    <string name="mod_review_hide_details">Ẩn chi tiết</string>
+    <string name="mod_review_author">Tác giả: %1$s</string>
+    <string name="mod_review_fingerprint">Vân tay RSA: %1$s</string>
+    <string name="mod_review_version_code">Số bản dựng: %1$d</string>
+    <string name="mod_review_permission_note">Quyền Android đã khai báo. Cài đặt không tự cấp các quyền này.</string>
+    <string name="mod_review_cancel">Hủy</string>
+    <string name="mod_review_confirm_install">Xác nhận cài</string>
+    <string name="mod_review_update">Cập nhật</string>
+    <string name="mod_review_busy">Đang xử lý…</string>
+    <string name="mod_review_battery">Đọc mức pin</string>
+    <string name="mod_review_rear">Hiện trên màn sau</string>
+    <string name="mod_review_separator">", "</string>
+    <string name="mod_review_rear_info">Đọc thông tin màn sau</string>
+    <string name="mod_review_keep_visible">Giữ cảnh màn sau hiển thị</string>
+    <string name="mod_review_full_region">Dùng toàn bộ màn sau</string>
+    <string name="mod_review_orientation">Đổi hướng nội dung màn sau</string>
+    <string name="mod_review_virtual_cast">Chiếu app ra màn sau</string>
+    <string name="mod_review_direct_cast">Chiếu app trực tiếp ra màn sau</string>
+    <string name="mod_review_metrics">Đọc dữ liệu hiệu năng máy</string>
+    <string name="mod_review_mod_data">Đọc và lưu dữ liệu Mod</string>
+    <string name="mod_review_mod_ui">Hiện giao diện Mod</string>
+    <string name="mod_review_dialog">Hiện hộp thoại</string>
+    <string name="mod_review_actions">Chạy thao tác gắn với Mod</string>
+    <string name="mod_review_schedule">Làm mới định kỳ khi đang hiện</string>
+    <string name="mod_review_clock">Đọc giờ hiện tại</string>
+    <string name="mod_review_notifications">Gửi thông báo lên màn sau</string>
+    <string name="mod_review_other_capability">Khả năng khác của Mod</string>
+</resources>

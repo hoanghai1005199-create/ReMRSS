@@ -3,7 +3,7 @@ package top.zainzh.rearscreen;
 /** Maintainer and source locations for this independent fork. Modified 2026-10-15. */
 final class ProjectInfo {
     static final String MAINTAINER = "冷火凉烟";
-    static final String REPOSITORY_NAME = "lhly/ReMRSS";
+    static final String REPOSITORY_NAME = "hoanghai1005199-create/ReMRSS";
     static final String REPOSITORY = "https://github.com/" + REPOSITORY_NAME;
     static final String RELEASES = REPOSITORY + "/releases";
     static final String LEGACY_RELEASES = "https://github.com/lhly/MiRearScreenSwitcher/releases";

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_permissions_title">Kiểm tra quyền</string>
+    <string name="ui_permissions_help">Mở Yingqiao không cần quyền nào. Chỉ cấp quyền bạn dùng; trạng thái tự làm mới khi quay lại từ cài đặt.</string>
+    <string name="ui_permissions_background_title">Khuyến nghị chạy nền</string>
+    <string name="ui_permission_shizuku">Shizuku</string>
+    <string name="ui_permission_shizuku_help">Chuyển màn, chụp, quay, cài đặt hiển thị, thông báo màn sau và hiệu ứng sạc cần Shizuku đang chạy và đã cấp quyền.</string>
+    <string name="ui_permission_listener">Quyền đọc thông báo</string>
+    <string name="ui_permission_listener_help">Cần để hiện thông báo của app đã chọn ở màn sau. Khác với quyền gửi thông báo của app này.</string>
+    <string name="ui_permission_notifications">Gửi thông báo</string>
+    <string name="ui_permission_notifications_help">Không bắt buộc. Hiện trạng thái dịch vụ và nút về màn chính trên thanh thông báo. Tắt quyền này không ảnh hưởng thông báo màn sau hay nút quay nổi.</string>
+    <string name="ui_permission_overlay">Hiển thị trên ứng dụng khác</string>
+    <string name="ui_permission_overlay_help">Cần cho nút quay màn hình nổi. Chuyển màn, chụp và thông báo màn sau không cần.</string>
+    <string name="ui_permission_install">Cài ứng dụng không rõ nguồn</string>
+    <string name="ui_permission_install_help">Chỉ cần khi cài APK cập nhật đã tải. Kiểm tra và tải bản mới không cần.</string>
+    <string name="ui_permission_battery">Bỏ tối ưu pin</string>
+    <string name="ui_permission_battery_help">Nên bật cho thông báo liên tục, hiệu ứng sạc và giữ sáng. Chỉ kiểm tra tối ưu pin của Android, không phải chính sách Không hạn chế của Xiaomi.</string>
+    <string name="ui_permission_background">Chính sách pin chạy nền</string>
+    <string name="ui_permission_background_help">Để chạy nền ổn định, chọn Không hạn chế trong cài đặt pin của Xiaomi. Không có API đọc trạng thái này. Máy khác hãy xem Thông tin ứng dụng.</string>
+    <string name="ui_permission_autostart">Tự khởi chạy</string>
+    <string name="ui_permission_autostart_help">Nên bật cho tính năng chạy nền. Không có API đọc trạng thái. Bật tự khởi chạy không tự khôi phục dịch vụ sau khi khởi động lại.</string>
+    <string name="ui_permissions_background_note">Không cần khóa Yingqiao trong đa nhiệm. Sau khi khởi động lại máy, bật Shizuku nếu chưa chạy rồi mở Yingqiao.</string>
+    <string name="ui_permissions_root_background_note">Không cần khóa Yingqiao trong đa nhiệm. Nếu phiên Root đã hết, chạm “Kết nối Root” ở trang chủ.</string>
+    <string name="ui_permission_granted">Đã cấp</string>
+    <string name="ui_permission_denied">Chưa cấp</string>
+    <string name="ui_permission_not_running">Shizuku chưa chạy hoặc mất kết nối</string>
+    <string name="ui_permission_unknown">Không kiểm tra được</string>
+    <string name="ui_permission_manual">Kiểm tra thủ công</string>
+    <string name="ui_permission_exempt">Đã bỏ tối ưu pin Android</string>
+    <string name="ui_permission_not_exempt">Chưa bỏ tối ưu pin Android</string>
+    <string name="ui_permission_authorize">Cấp quyền</string>
+    <string name="ui_permission_settings">Mở cài đặt</string>
+    <string name="ui_permission_open_shizuku">Mở Shizuku</string>
+    <string name="ui_permission_settings_unavailable">Không mở được cài đặt. Hãy tìm app này trong quản lý ứng dụng.</string>
+    <string name="ui_permissions_menu_help">Kiểm tra quyền, tính năng và cài đặt chạy nền</string>
+</resources>

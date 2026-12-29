@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="rear_cast_mode_title">Chiếu ảo ra màn sau</string>
+    <string name="rear_cast_mode_on">Xử lý cảm ứng màn sau và tắt chạm đúp để tắt màn của hệ thống.\nTự động hóa và ô tắt cũng dùng chiếu ảo.</string>
+    <string name="rear_cast_mode_off">Tắt: dùng chiếu trực tiếp. Hệ thống xử lý cảm ứng và cử chỉ Quay lại; chạm đúp vẫn có thể tắt màn.</string>
+    <string name="rear_cast_mode_next">Phiên đang chiếu giữ chế độ cũ. Dừng rồi chiếu lại để áp dụng.</string>
+    <string name="rear_density_title">Thích ứng bố cục app</string>
+    <string name="rear_density_summary">Thử cho app bị trống hai bên hoặc bị cắt chữ.</string>
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_recording_start">Bắt đầu quay</string>
+    <string name="ui_recording_stop">Dừng quay</string>
+    <string name="ui_recording_close">Đóng nút quay</string>
+    <string name="ui_recording_idle">Sẵn sàng quay</string>
+    <string name="ui_recording_preparing">Đang bắt đầu quay…</string>
+    <string name="ui_recording_running">Đang quay</string>
+    <string name="ui_recording_saving">Đang lưu video…</string>
+    <string name="ui_recording_saved">Đã lưu vào Movies</string>
+    <string name="ui_recording_start_failed">Không bắt đầu được. Chạm để thử lại.</string>
+    <string name="ui_recording_stop_failed">Chưa xác nhận đã dừng. Chạm để thử lại.</string>
+    <string name="ui_recording_save_failed">Không xác minh được video đã lưu</string>
+</resources>

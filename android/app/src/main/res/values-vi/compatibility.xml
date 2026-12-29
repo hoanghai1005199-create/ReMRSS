@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="compat_collecting">Đang thu thập chẩn đoán…</string>
+    <string name="compat_diagnostics_help">Gồm thông tin máy, khả năng hiển thị và cảm ứng, lỗi tương thích đã lưu.\nKhông có nội dung thông báo. Bạn chỉ cần chia sẻ báo cáo, không cần tái hiện lỗi.</string>
+    <string name="compat_share">Chia sẻ báo cáo</string>
+    <string name="compat_copy">Sao chép báo cáo</string>
+    <string name="compat_summary">Máy: %1$s\nAndroid %2$s (API %3$d)\nYingqiao: %4$s\nMàn sau: %5$s\nChiếu: %6$s</string>
+    <string name="compat_not_detected">Không phát hiện</string>
+    <string name="compat_virtual">Ảo</string>
+    <string name="compat_direct">Trực tiếp</string>
+    <string name="compat_record_coverage_range">Nhật ký lỗi được giữ tối đa 72 giờ. Báo cáo này từ %1$s đến %2$s.</string>
+    <string name="compat_record_coverage_empty">Không có nhật ký lỗi nào trong 72 giờ qua.</string>
+    <string name="compat_record_unobserved_features">Không ghi nhận lỗi cho: %1$s.</string>
+    <string name="compat_record_trimmed">Đã cắt bớt một số bản ghi cũ hoặc vượt dung lượng.</string>
+    <string name="compat_record_store_unavailable">Không đọc được kho nhật ký lỗi.</string>
+    <string name="compat_record_service_unavailable">Không lấy được ảnh chụp dịch vụ điều khiển; nhật ký đã lưu vẫn dùng được.</string>
+    <string name="compat_capability_details_incomplete">Thiếu một số chi tiết khả năng của dịch vụ điều khiển.</string>
+    <string name="compat_record_feature_cast">chiếu màn</string>
+    <string name="compat_record_feature_display">màn sau</string>
+    <string name="compat_record_feature_charging">sạc</string>
+    <string name="compat_record_feature_notification">thông báo</string>
+    <string name="compat_record_feature_wallpaper">hình nền</string>
+    <string name="compat_record_feature_screenshot">chụp màn hình</string>
+    <string name="compat_record_feature_recording">quay màn hình</string>
+    <string name="compat_record_feature_mod">mô-đun</string>
+    <string name="compat_record_feature_update">cập nhật</string>
+    <string name="compat_record_feature_privilege">quyền điều khiển</string>
+    <string name="compat_record_feature_unknown">khác</string>
+</resources>

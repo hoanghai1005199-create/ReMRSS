@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_notification_forwarding_paused">Đã tạm dừng chuyển thông báo</string>
+    <string name="ui_notification_listener_missing">Cần quyền đọc thông báo</string>
+    <string name="ui_notification_open_listener">Cấp quyền</string>
+    <string name="ui_notification_connection_missing">Chưa kết nối dịch vụ điều khiển</string>
+    <string name="ui_notification_forwarding_ready">Sẵn sàng chuyển thông báo</string>
+    <string name="ui_notification_manage_listener">Quản lý quyền</string>
+    <string name="automation_switch">Chuyển ra màn sau</string>
+    <string name="automation_return">Về màn chính</string>
+    <string name="automation_screenshot">Chụp màn sau</string>
+    <string name="automation_config">Đặt DPI và hướng</string>
+    <string name="automation_copy">Sao chép</string>
+    <string name="automation_copy_label">Sao chép lệnh %1$s</string>
+    <string name="rear_screenshot_output">Đầu ra</string>
+    <string name="rear_screenshot_save_location">Nơi lưu</string>
+    <string name="rear_screenshot_previous_preview">Đang hiện bản xem trước cũ</string>
+</resources>

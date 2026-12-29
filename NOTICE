@@ -64,3 +64,5 @@ Optional isolated Mod scripting uses QuickJS 2026-06-04 by Fabrice Bellard and
 Charlie Gordon, compiled from upstream source without its `quickjs-libc` host
 wrappers. https://bellard.org/quickjs/
 License: MIT; full text is third_party/QUICKJS-LICENSE.txt and is bundled in app assets.
+
+2026-12-30: added Vietnamese resources (values-vi) and changed the project/update repository (hoanghai1005199-create).

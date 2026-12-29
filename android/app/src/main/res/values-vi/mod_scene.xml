@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mod_scene_cover_behavior_note">Khi bật xử lý che, màn sau chuyển đen hoàn toàn, ngừng cập nhật và chạy lại khi bỏ che. Màu đen không phải tắt màn bằng phần cứng và có thể tốn pin hơn.</string>
+</resources>

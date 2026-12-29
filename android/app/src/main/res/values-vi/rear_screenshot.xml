@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rear_screenshot_title">Chụp màn hình sau</string>
+    <string name="rear_screenshot_entry_help">Khung máy, bố cục và màu</string>
+    <string name="rear_screenshot_shell">Thêm khung máy</string>
+    <string name="rear_screenshot_shell_help">Ghép thân máy vào ảnh chụp</string>
+    <string name="rear_screenshot_unsupported">Không có khung cho máy này. Vẫn chụp được ảnh gốc.</string>
+    <string name="rear_screenshot_style">Bố cục</string>
+    <string name="rear_screenshot_full">Toàn máy</string>
+    <string name="rear_screenshot_half">Cận cảnh</string>
+    <string name="rear_screenshot_color">Màu máy</string>
+    <string name="rear_screenshot_black">Đen</string>
+    <string name="rear_screenshot_white">Trắng</string>
+    <string name="rear_screenshot_purple">Tím</string>
+    <string name="rear_screenshot_green">Xanh lá</string>
+    <string name="rear_screenshot_pink">Hồng</string>
+    <string name="rear_screenshot_deep_blue">Xanh đậm</string>
+    <string name="rear_screenshot_red">Đỏ</string>
+    <string name="rear_screenshot_transparent_red">Đỏ trong suốt</string>
+    <string name="rear_screenshot_keep_original">Lưu thêm ảnh gốc</string>
+    <string name="rear_screenshot_preview">Xem trước</string>
+    <string name="rear_screenshot_preview_description">Khung máy %1$s, %2$s</string>
+    <string name="rear_screenshot_preparing">Đang chuẩn bị khung…</string>
+    <string name="rear_screenshot_preview_failed">Không xem trước được khung. Thử lại.</string>
+    <string name="rear_screenshot_retry">Thử lại</string>
+    <string name="rear_screenshot_download_help">Khung cần mạng một lần, sau đó dùng ngoại tuyến.</string>
+    <string name="rear_screenshot_saving">Đang lưu ảnh…</string>
+    <string name="rear_screenshot_saved_shell">Đã lưu ảnh màn sau có khung</string>
+    <string name="rear_screenshot_saved_both">Đã lưu ảnh có khung và ảnh gốc</string>
+    <string name="rear_screenshot_saved_fallback">Ghép khung thất bại. Đã lưu ảnh gốc.</string>
+    <string name="rear_screenshot_saved_original_only">Không lưu được ảnh có khung. Đã lưu ảnh gốc.</string>
+    <string name="rear_screenshot_saved_shell_only">Đã lưu ảnh có khung. Không lưu được ảnh gốc.</string>
+    <string name="rear_screenshot_failed">Chụp thất bại. Kiểm tra dịch vụ điều khiển và bộ nhớ.</string>
+    <string name="rear_screenshot_service_unavailable">Dịch vụ điều khiển chưa sẵn sàng. Mở Yingqiao để kiểm tra và kết nối.</string>
+</resources>

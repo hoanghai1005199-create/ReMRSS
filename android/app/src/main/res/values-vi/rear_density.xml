@@ -1,0 +1,35 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="rear_density_bulk_summary">Áp dụng cho cả %1$d app, không phụ thuộc tìm kiếm hay bộ lọc</string>
+    <string name="rear_density_bulk_running">Đang cập nhật %1$d app…</string>
+    <string name="rear_density_bulk_enable">Bật tất cả</string>
+    <string name="rear_density_bulk_disable">Tắt tất cả</string>
+    <string name="rear_density_bulk_done">Đã cập nhật %1$d app. Áp dụng từ lần chiếu sau.</string>
+    <string name="rear_density_bulk_error">Không lưu được cài đặt. Thử lại.</string>
+    <string name="rear_density_search">Tìm tên app hoặc tên gói</string>
+    <string name="rear_density_loading">Đang tải ứng dụng…</string>
+    <string name="rear_density_failed">Không tải được ứng dụng</string>
+    <string name="rear_density_empty">Không có app phù hợp</string>
+    <string name="rear_density_retry">Thử lại</string>
+    <string name="rear_density_layout_title">Cỡ bố cục</string>
+    <string name="rear_density_layout_input">Cỡ bố cục (DPI)</string>
+    <string name="rear_density_layout_value">%1$d DPI</string>
+    <string name="rear_density_layout_off_help">Thích ứng đang tắt. Lưu DPI không tự bật.</string>
+    <string name="rear_density_layout_help">Số càng nhỏ, nội dung càng nhỏ và hiện được nhiều hơn. Khoảng 72–640. Áp dụng từ lần chiếu ảo sau; DPI ghi trong URI được ưu tiên.</string>
+    <string name="rear_density_layout_error">Nhập số nguyên từ 72 đến 640</string>
+    <string name="rear_density_layout_save">Lưu</string>
+    <string name="rear_density_layout_reset">Dùng mặc định</string>
+    <string name="rear_density_layout_cancel">Hủy</string>
+    <string name="rear_density_partial_support">Hệ thống không hỗ trợ đầy đủ thích ứng bố cục. Cỡ bố cục bạn chọn vẫn áp dụng.</string>
+    <string name="rear_density_group_enabled">Đang thích ứng (%1$d)</string>
+    <string name="rear_density_group_disabled">Bố cục chuẩn (%1$d)</string>
+    <string name="rear_density_enabled_next_cast">Lần chiếu sau: bật thích ứng cho %1$s.</string>
+    <string name="rear_density_disabled_next_cast">Lần chiếu sau: bố cục chuẩn cho %1$s.</string>
+    <string name="rear_density_search_hint">Tìm ứng dụng</string>
+    <string name="rear_density_more">Thêm tùy chọn</string>
+    <string name="rear_density_filter">Lọc ứng dụng</string>
+    <string name="rear_density_name_order">Sắp xếp theo tên</string>
+    <string name="rear_density_bulk_reset">Đặt lại tất cả</string>
+    <string name="rear_density_bulk_reset_confirm">Đặt lại</string>
+    <string name="rear_density_bulk_reset_message">Tắt thích ứng cho cả %1$d app và đưa DPI tùy chỉnh về %2$d DPI, không phụ thuộc tìm kiếm hay bộ lọc.</string>
+</resources>

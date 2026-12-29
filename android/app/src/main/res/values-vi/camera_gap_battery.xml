@@ -1,0 +1,9 @@
+<resources>
+    <string name="camera_gap_battery_title">Pin giữa các camera</string>
+    <string name="camera_gap_battery_summary">Hiện thanh pin và phần trăm giữa các camera khi chiếu có tránh camera.</string>
+    <string name="camera_gap_battery_unavailable">Máy này chưa hỗ trợ hiện pin giữa các camera.</string>
+    <string name="camera_status_title">Thông tin vùng camera</string>
+    <string name="camera_status_summary">Hiện giờ, ngày và thời tiết hệ thống khi chiếu quanh camera. Ẩn thời tiết nếu cũ hoặc không có.</string>
+    <string name="camera_status_unavailable">Máy này chưa hỗ trợ thông tin vùng camera.</string>
+    <string name="camera_area_template_unverified">Đã làm theo mẫu chính thức của máy này; chưa kiểm chứng trên máy thật.</string>
+</resources>

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notif_kernel_service">Dịch vụ lõi Yingqiao</string>
+    <string name="notif_mrss_running">Yingqiao đang chạy</string>
+    <string name="scene_activation_title">Cho phép mở cảnh ở màn sau?</string>
+    <string name="scene_activation_request">%1$s muốn hiển thị “%2$s” ở màn sau.</string>
+    <string name="scene_activation_effect">Thao tác này mở một tác vụ riêng, app ở màn chính giữ nguyên.</string>
+    <string name="scene_activation_keep_visible">Cảnh yêu cầu giữ màn sau sáng khi đang mở.</string>
+    <string name="scene_activation_allow">Cho phép lần này</string>
+    <string name="scene_activation_deny">Hủy</string>
+    <string name="data_consent_title">Cho phép đọc dữ liệu máy?</string>
+    <string name="data_consent_intro">%1$s yêu cầu dữ liệu chỉ đọc dưới đây. Ứng dụng chỉ nên theo dõi khi giao diện đang hiện và dừng khi rời đi.</string>
+    <string name="data_consent_battery">Pin và sạc</string>
+    <string name="data_consent_battery_detail">Chỉ gồm phần trăm pin và trạng thái sạc.</string>
+    <string name="data_consent_metrics">CPU và bộ nhớ hệ thống</string>
+    <string name="data_consent_metrics_detail">Mức dùng CPU và bộ nhớ trống/tổng, cập nhật thưa. Chưa có dữ liệu GPU.</string>
+    <string name="data_consent_footer">Bạn có thể chọn một hoặc cả hai. Quyền được lưu theo app và chữ ký; app có thể mở lại màn này để đổi hoặc thu hồi.</string>
+    <string name="data_consent_allow">Lưu lựa chọn</string>
+    <string name="zip_mods_title">ZIP Mods</string>
+    <string name="tile_label">Chuyển ra màn sau</string>
+    <string name="tile_screenshot_label">Chụp màn sau</string>
+    <string name="tile_record_label">Quay màn sau</string>
+    <string name="toast_cast_to_rear">đã chiếu ra màn sau</string>
+    <string name="toast_switch_failed">Chuyển không thành công</string>
+    <string name="toast_return_to_main">đã về màn chính</string>
+    <string name="toast_not_on_rear">Không ở màn sau</string>
+    <string name="toast_app_not_found">Không tìm thấy ứng dụng</string>
+    <string name="toast_screenshot_saved">Đã lưu ảnh chụp màn sau</string>
+    <string name="notif_running_on_rear">đang chạy ở màn sau</string>
+    <string name="notif_click_to_return">Chạm để đưa %s về màn chính</string>
+    <string name="notification_publisher_consent_title">Cho phép thông báo ở màn sau?</string>
+    <string name="notification_publisher_consent_intro">%1$s muốn hiện thông báo do chính nó gửi lên màn sau. Quyền này tách biệt với danh sách app bạn chọn chuyển tiếp.</string>
+    <string name="notification_publisher_consent_access">Gửi thông báo của chính nó lên màn sau</string>
+    <string name="notification_publisher_consent_detail">Chỉ văn bản. App chỉ cập nhật hoặc hủy được thông báo của chính nó.</string>
+    <string name="notification_publisher_consent_footer">Bạn có thể tắt bất cứ lúc nào. Công tắc thông báo chung, Không làm phiền và cài đặt riêng tư vẫn áp dụng.</string>
+    <string name="notification_publisher_consent_save">Lưu lựa chọn</string>
+    <string name="app_name">Yingqiao</string>
+    <string name="app_name_debug">Yingqiao Debug</string>
+    <string name="app_name_root_test">Yingqiao Root Test</string>
+    <string name="app_name_compatibility">Yingqiao Compatibility Test</string>
+    <string name="app_name_ux_test">Yingqiao UX Test</string>
+</resources>

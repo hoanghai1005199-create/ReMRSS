@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mod_panel_no_scene">Mod này không có trang loại này.</string>
+    <string name="mod_panel_grant_rear">Cho phép màn sau</string>
+    <string name="mod_panel_preview_rear">Xem trước màn sau</string>
+    <string name="mod_panel_open_legacy">Mở bảng Mod</string>
+    <string name="mod_panel_enable_hint">Dùng công tắc phía trên để bật Mod.</string>
+    <string name="mod_panel_expanded">Đã mở rộng</string>
+    <string name="mod_panel_collapsed">Đã thu gọn</string>
+    <string name="mod_panel_grant">Cho phép</string>
+    <string name="mod_panel_revoke">Thu hồi</string>
+    <string name="mod_panel_granted">Đã cấp</string>
+    <string name="mod_panel_not_granted">Chưa cấp</string>
+    <string name="mod_panel_permission_action">%1$s: %2$s</string>
+    <string name="mod_panel_preview_options">Xem trước nâng cao</string>
+    <string name="mod_panel_loading_settings">Đang tải cài đặt…</string>
+    <string name="mod_panel_saved">Đã lưu cài đặt</string>
+    <string name="mod_panel_discard_title">Bỏ thay đổi chưa lưu?</string>
+    <string name="mod_panel_discard_note">Rời đi mà không lưu sẽ mất thay đổi.</string>
+    <string name="mod_panel_keep_editing">Sửa tiếp</string>
+    <string name="mod_panel_discard_exit">Bỏ và thoát</string>
+    <string name="mod_panel_confirm">Xác nhận</string>
+    <string name="mod_panel_save">Lưu cài đặt</string>
+    <string name="mod_panel_discard">Bỏ thay đổi</string>
+</resources>

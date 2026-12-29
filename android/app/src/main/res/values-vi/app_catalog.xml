@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_alphabet_index">Chỉ mục ứng dụng</string>
+    <string name="app_alphabet_jump">Đến %1$s</string>
+    <string name="app_catalog_all">Tất cả</string>
+    <string name="app_catalog_enabled">Đã bật</string>
+    <string name="app_catalog_disabled">Đã tắt</string>
+    <string name="app_catalog_choose_main_target">Chọn app trên màn chính</string>
+    <string name="app_catalog_task_number">Tác vụ %1$d</string>
+    <string name="app_catalog_locked_column">Mở khi khóa</string>
+    <string name="app_catalog_locked_app">Mở %1$s từ màn hình khóa</string>
+    <string name="app_catalog_allow_locked">Cho phép</string>
+    <string name="app_catalog_select_all">Chọn tất cả</string>
+    <string name="app_catalog_clear_all">Bỏ chọn tất cả</string>
+    <string name="app_catalog_batch_search">Chỉ kết quả tìm kiếm</string>
+    <string name="app_catalog_batch_list">Chỉ danh sách này</string>
+    <string name="app_catalog_selected_heading">Ứng dụng đã chọn</string>
+    <string name="app_catalog_other_apps">Ứng dụng khác</string>
+    <string name="app_catalog_locked_unsupported">Không hỗ trợ</string>
+    <string name="app_catalog_allow_locked_title">Cho phép mở “%1$s” khi khóa máy?</string>
+</resources>

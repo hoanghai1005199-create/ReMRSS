@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_close_anyway">Vẫn tắt</string>
+    <string name="setting_enable_charging_with_always">Bật hiệu ứng sạc để bật luôn hiện khi sạc.</string>
+    <string name="setting_connect">Kết nối</string>
+    <string name="setting_notification_action">Sau khi chạm thông báo</string>
+    <string name="setting_notification_global_action">Thay đổi này áp dụng cho mọi app. Quyền mở lúc khóa máy được cấp riêng từng app.</string>
+    <string name="setting_enable_notifications_with_choice">Bật dịch vụ thông báo để dùng “%1$s”.</string>
+    <string name="setting_enable_service">Bật dịch vụ thông báo</string>
+    <string name="setting_locked_needs_rear">Mở lúc khóa máy cần thao tác chạm mở ở màn sau.</string>
+    <string name="setting_change_notification_action">Đổi thao tác chạm</string>
+    <string name="setting_enable_charging">Bật hiệu ứng sạc</string>
+    <string name="setting_enable_virtual">Bật chiếu ảo</string>
+    <string name="setting_prepare_needs_virtual">Chuẩn bị phím tắt cần bật chiếu ảo. Áp dụng cho lần chiếu sau.</string>
+    <string name="setting_setup_shizuku">Thiết lập Shizuku</string>
+    <string name="setting_setup_shizuku_help">Cài hoặc mở Shizuku và cho phép ReMRSS kết nối.</string>
+    <string name="setting_edit_shortcuts">Sửa phím tắt</string>
+    <string name="setting_view_mod">Xem Mod</string>
+    <string name="setting_screenshot_original_paused">Ảnh gốc chỉ được lưu riêng khi có thêm khung máy.</string>
+    <string name="setting_mod_import_update">Nhập bản cập nhật</string>
+    <string name="setting_mod_required">Thao tác này cần bật Mod.</string>
+    <string name="setting_mod_enable">Bật Mod</string>
+    <string name="setting_mod_required_capability">Nhập bản mới hơn và xem lại các quyền nó yêu cầu.</string>
+    <string name="setting_mod_scene_missing">Hãy cho phép hiển thị màn sau trước khi mở Mod này ở đó.</string>
+    <string name="setting_camera_virtual_only">Thông tin camera chỉ hiện khi chiếu ảo.</string>
+</resources>

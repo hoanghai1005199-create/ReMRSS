@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mod_tab_installed">Đã cài</string>
+    <string name="mod_tab_community">Cộng đồng</string>
+    <string name="mod_import_zip">Nhập ZIP</string>
+    <string name="mod_list_empty">Chưa cài Mod nào</string>
+    <string name="mod_list_unavailable">Không tải được Mod đã cài.</string>
+    <string name="mod_list_scene_missing">Cần quyền màn sau</string>
+    <string name="mod_list_scene_grant">Cấp quyền</string>
+    <string name="mod_import_invalid">Không nhập được Mod. Kiểm tra tệp ZIP rồi thử lại.</string>
+    <string name="mod_installed_feedback">Đã cài %1$s</string>
+    <string name="mod_updated_feedback">Đã cập nhật %1$s</string>
+    <string name="mod_updated_cleanup_unconfirmed">Đã cập nhật %1$s, nhưng chưa xác nhận được phiên hiển thị cũ đã đóng.</string>
+    <string name="mod_disable_cleanup_unconfirmed">Đã tắt Mod nhưng chưa xác nhận được phiên hiển thị đã đóng.</string>
+    <string name="mod_grant_cleanup_unconfirmed">Đã thu hồi quyền nhưng chưa xác nhận được phiên hiển thị đã đóng.</string>
+    <string name="mod_uninstalled_feedback">Đã gỡ %1$s</string>
+    <string name="mod_scene_request_sent">Đã gửi yêu cầu hiển thị</string>
+    <string name="mod_preview_title">Xem trước</string>
+    <string name="mod_preview_notice">Khi xem trước, nút không chạy thao tác thật và cài đặt không được lưu.</string>
+    <string name="mod_preview_action_unavailable">Thao tác này không dùng được khi xem trước.</string>
+</resources>

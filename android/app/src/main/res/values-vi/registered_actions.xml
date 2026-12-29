@@ -1,0 +1,22 @@
+<resources>
+    <string name="registered_actions_title">Thao tác nhanh</string>
+    <string name="registered_actions_intro">Thêm ứng dụng hoặc chọn lối tắt do ứng dụng cung cấp.</string>
+    <string name="registered_actions_add_app">Thêm ứng dụng</string>
+    <string name="registered_actions_add">Thêm lối tắt</string>
+    <string name="registered_actions_working">Đang lưu…</string>
+    <string name="registered_actions_empty">Chưa thêm thao tác nhanh</string>
+    <string name="registered_actions_picker_title">Chọn nguồn lối tắt</string>
+    <string name="registered_actions_no_provider">Không có nguồn lối tắt</string>
+    <string name="registered_actions_provider_limit">Quá nhiều nguồn lối tắt để hiển thị</string>
+    <string name="registered_actions_no_app_picker">Không có trình chọn ứng dụng của hệ thống</string>
+    <string name="registered_action_cancelled">Đã hủy, chưa lưu gì</string>
+    <string name="registered_action_saved">Đã đăng ký thao tác nhanh</string>
+    <string name="registered_action_target_unavailable">App hoặc thành phần đích không dùng được. Hãy đăng ký lại.</string>
+    <string name="registered_action_revoke">Hủy đăng ký</string>
+    <string name="registered_action_select">Gắn vào nút này</string>
+    <string name="registered_action_revoked">Đã hủy đăng ký</string>
+    <string name="registered_action_missing">Đăng ký này không còn</string>
+    <string name="registered_action_limit">Đã đạt giới hạn đăng ký</string>
+    <string name="registered_action_storage_failed">Không lưu được. Thử lại.</string>
+    <string name="registered_action_invalid">Không hỗ trợ đích hoặc tham số của lối tắt này</string>
+</resources>

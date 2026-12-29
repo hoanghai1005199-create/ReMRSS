@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="privilege_source">Nguồn đặc quyền</string>
+    <string name="privilege_source_value">Nguồn đặc quyền: %1$s</string>
+    <string name="privilege_source_help">Chọn nguồn đặc quyền để điều khiển màn sau. Trước khi đổi, hãy dừng chiếu, đóng nút quay và chờ thao tác đang chạy xong.</string>
+    <string name="privilege_root_ready">Root đã sẵn sàng</string>
+    <string name="privilege_root_waiting">Đang chờ kết nối Root</string>
+    <string name="privilege_root_authorizing">Đang kết nối Root…</string>
+    <string name="privilege_root_denied">Chưa được cấp Root</string>
+    <string name="privilege_root_unavailable">Không có Root</string>
+    <string name="privilege_root_failed">Kết nối Root thất bại</string>
+    <string name="privilege_root_connect">Kết nối Root</string>
+    <string name="privilege_root_help">Máy phải đã root. Nếu có hộp hỏi, chọn cho phép. Nếu thất bại mà không hỏi, cấp quyền cho bản Yingqiao này trong app quản lý root rồi thử lại.</string>
+    <string name="privilege_root_ok_help">Đã kết nối dịch vụ điều khiển Root riêng.</string>
+    <string name="privilege_switching">Đang đổi nguồn đặc quyền…</string>
+    <string name="privilege_switch_busy">Dừng chiếu màn sau, đóng nút quay và chờ thao tác xong trước khi đổi.</string>
+    <string name="privilege_switch_failed">Dịch vụ điều khiển cũ chưa dọn dẹp xong. Thử lại sau.</string>
+    <string name="privilege_service_unavailable">Dịch vụ điều khiển chưa sẵn sàng. Mở Yingqiao để kiểm tra nguồn đặc quyền và kết nối.</string>
+    <string name="privilege_not_connected">Mất kết nối dịch vụ điều khiển</string>
+    <string name="privilege_permission_help">Ở chế độ Root, chuyển màn, chụp, quay, thông báo màn sau và hiệu ứng sạc đều dùng Root. Nếu có hộp hỏi, chọn cho phép. Nếu thất bại mà không hỏi, cấp quyền trong app quản lý root rồi thử lại.</string>
+    <string name="privilege_tutorial_root">Trên máy đã root, chọn Nguồn đặc quyền → Root ở thẻ kết nối trang chủ rồi chạm “Kết nối Root”. Nếu có hộp hỏi, chọn cho phép. Nếu thất bại mà không hỏi hoặc trình quản lý root cần duyệt trước, hãy cấp quyền cho app rồi thử lại. Bản phát hành và bản debug cấp riêng. Dừng chiếu, quay và chụp trước khi đổi. Nếu không dùng được Root, bạn có thể đổi về Shizuku.</string>
+    <string name="privilege_root_permission">Quyền Root</string>
+</resources>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="appreciation_title">Ủng hộ Yingqiao</string>
+    <string name="appreciation_gratitude">Cảm ơn bạn đã ủng hộ</string>
+    <string name="appreciation_thanks">Nếu Yingqiao giúp màn sau hữu ích hơn, một khoản ủng hộ sẽ giúp dự án tiếp tục cải thiện.</string>
+    <string name="appreciation_alipay">Alipay</string>
+    <string name="appreciation_wechat">WeChat Pay</string>
+    <string name="appreciation_qr_label">Mã QR thanh toán %1$s</string>
+    <string name="appreciation_open_hint">Chạm màn sau để chuyển</string>
+    <string name="appreciation_swipe_hint">Vuốt rồi thả để chuyển</string>
+    <string name="appreciation_shell_loading">Đang tải khung chính thức…</string>
+    <string name="appreciation_shell_unavailable">Tải lại khung</string>
+    <string name="appreciation_save_image">Lưu ảnh có khung</string>
+    <string name="appreciation_save_code">Lưu mã QR</string>
+    <string name="appreciation_saving">Đang lưu…</string>
+    <string name="appreciation_saved">Đã lưu vào Ảnh. Hãy quét từ album trong app thanh toán.</string>
+    <string name="appreciation_save_failed">Không lưu được. Thử lại.</string>
+</resources>

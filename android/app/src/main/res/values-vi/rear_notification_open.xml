@@ -1,0 +1,4 @@
+<resources>
+    <string name="rear_notification_open_busy">Màn sau đang được dùng</string>
+    <string name="rear_notification_open_unavailable">Không mở được thông báo này ở màn sau</string>
+</resources>
