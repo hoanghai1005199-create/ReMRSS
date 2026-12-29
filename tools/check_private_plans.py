@@ -20,6 +20,10 @@ def is_private_path(path):
     )
     generated_android_build = parts[:3] == ["android", "app", "build"]
     generated_android_cache = parts[:2] == ["android", ".kotlin"]
+    generated_sdk_sample_output = parts[:2] == ["sdk", "sample"] and any(
+        part in {"build", ".gradle", ".kotlin"} for part in parts[2:-1]
+    )
+    generated_root_sdk_sample_output = parts[:2] == ["build", "platform-sdk-sample"]
     return (
         any(part in {".planning", "dev-docs"} for part in parts)
         or parts[-1] in {"task_plan.md", "findings.md", "progress.md"}
@@ -27,6 +31,9 @@ def is_private_path(path):
         or raw_bundle_directory
         or generated_android_build
         or generated_android_cache
+        or filename == "phone-identity.json"
+        or generated_sdk_sample_output
+        or generated_root_sdk_sample_output
     )
 
 

@@ -9,11 +9,24 @@ import unittest
 from check_private_plans import is_private_path
 
 GUARD = Path(__file__).with_name("check_private_plans.py").resolve()
+SDK_SAMPLE_PRIVATE_PATHS = [
+    "sdk/sample/build/outputs/aar/sample.aar",
+    "sdk/sample/standalone/app/build/outputs/apk/debug/app-debug.apk",
+    "sdk/sample/standalone/build/reports/problems/problems-report.html",
+    "sdk/sample/.gradle/8.10/checksums/checksums.lock",
+    "sdk/sample/standalone/app/.kotlin/sessions/session123.bin",
+    "build/platform-sdk-sample/outputs/apk/debug/platform-sdk-sample-debug.apk",
+    "phone-identity.json",
+    "sdk/sample/phone-identity.json",
+]
 
 
 class PrivateDocumentsTest(unittest.TestCase):
     def test_public_paths(self):
-        for path in ["docs/usage.md", "BUILDING.md", "AGENTS.md", "design-system/mrss-native/MASTER.md"]:
+        for path in [
+            "docs/usage.md", "BUILDING.md", "AGENTS.md", "design-system/mrss-native/MASTER.md",
+            "build/other/output.bin",
+        ]:
             with self.subTest(path=path):
                 self.assertFalse(is_private_path(path))
 
@@ -26,6 +39,7 @@ class PrivateDocumentsTest(unittest.TestCase):
             "android/app/build/tmp/lab-overrides-bundle/capture.zip",
             "android/app/build/tmp/lab-overrides-bundle/capture-defaults.zip",
             "android/.kotlin/sessions/session123.bin",
+            *SDK_SAMPLE_PRIVATE_PATHS,
         ]:
             with self.subTest(path=path):
                 self.assertTrue(is_private_path(path))
@@ -43,7 +57,10 @@ class PrivateDocumentsTest(unittest.TestCase):
             return subprocess.run(["python3", str(GUARD)], cwd=root, capture_output=True, text=True)
 
     def test_public_index_passes(self):
-        self.assertEqual(self.run_guard(["docs/usage.md", "BUILDING.md"]).returncode, 0)
+        self.assertEqual(self.run_guard([
+            "docs/usage.md", "BUILDING.md", "sdk/sample/build.gradle.kts",
+            "sdk/sample/standalone/build.gradle.kts", "sdk/sample/standalone/app/build.gradle.kts",
+        ]).returncode, 0)
 
     def test_force_added_development_document_fails(self):
         result = self.run_guard(["docs/usage.md", "dev-docs/design.md"])
@@ -60,6 +77,7 @@ class PrivateDocumentsTest(unittest.TestCase):
             "android/app/build/tmp/lab-overrides-bundle/capture.zip",
             "android/app/build/tmp/lab-overrides-bundle/capture-defaults.zip",
             "android/.kotlin/sessions/session123.bin",
+            *SDK_SAMPLE_PRIVATE_PATHS,
         ]
         result = self.run_guard(paths)
         self.assertEqual(result.returncode, 1)
@@ -80,6 +98,7 @@ class PrivateDocumentsTest(unittest.TestCase):
             "android/app/build/tmp/lab-overrides-bundle/capture.zip",
             "android/app/build/tmp/lab-overrides-bundle/capture-defaults.zip",
             "android/.kotlin/sessions/session123.bin",
+            *SDK_SAMPLE_PRIVATE_PATHS,
         ]
         for path in paths:
             with self.subTest(path=path):
@@ -88,6 +107,19 @@ class PrivateDocumentsTest(unittest.TestCase):
                     capture_output=True,
                 )
                 self.assertEqual(0, result.returncode, path)
+
+        for path in [
+            "sdk/sample/build.gradle.kts",
+            "sdk/sample/standalone/build.gradle.kts",
+            "sdk/sample/standalone/app/build.gradle.kts",
+            "sdk/sample/src/main/AndroidManifest.xml",
+        ]:
+            with self.subTest(path=path):
+                result = subprocess.run(
+                    ["git", "check-ignore", "--no-index", "-q", str(root / path)], cwd=root,
+                    capture_output=True,
+                )
+                self.assertEqual(1, result.returncode, path)
 
 
 if __name__ == "__main__":

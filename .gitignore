@@ -30,6 +30,10 @@ migrate_working_dir/
 /android/app/build/
 /dist/
 /sdk/mod/dist/
+/sdk/sample/**/build/
+/sdk/sample/**/.gradle/
+/sdk/sample/**/.kotlin/
+phone-identity.json
 /tools/device-guard-fixture/.gradle/
 /tools/device-guard-fixture/device/build/
 
