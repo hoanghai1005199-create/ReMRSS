@@ -23,3 +23,7 @@
 -keep class top.zainzh.rearscreen.AdbTaskStarter { public static void main(java.lang.String[]); }
 -keep class io.github.muntashirakon.adb.** { *; }
 -keep class org.conscrypt.** { *; }
+
+-dontwarn com.android.org.conscrypt.SSLParametersImpl
+-dontwarn org.apache.harmony.xnet.provider.jsse.SSLParametersImpl
+-keep class io.github.muntashirakon.crypto.** { *; }
