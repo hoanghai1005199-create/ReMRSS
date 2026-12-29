@@ -8,9 +8,12 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -115,6 +120,7 @@ internal data class LabWorkbenchStrings(
     val knownGapsTitle: String,
     val openIssueAction: String,
     val cancelAction: String,
+    val imagePreviewUnavailable: String = "无法预览这张图片。分享前请在原设备确认截图内容。",
 ) {
     companion object {
         private fun resString(context: Context, key: String, fallback: String): String {
@@ -141,6 +147,7 @@ internal data class LabWorkbenchStrings(
             knownGapsTitle = resString(context, "lab_bundle_known_gaps", "未能获取的信息"),
             openIssueAction = resString(context, "lab_bundle_open_issue", "复制摘要并打开 GitHub"),
             cancelAction = resString(context, "cancel", "取消"),
+            imagePreviewUnavailable = resString(context, "lab_bundle_image_preview_unavailable", "无法预览这张图片。分享前请在原设备确认截图内容。"),
         )
     }
 }
@@ -314,26 +321,7 @@ internal class LabWorkbenchHost(
     }
 
     private fun buildWindowedDiagnosticsSlice(startedAtMs: Long, endedAtMs: Long): LabSessionDiagnosticsSlice {
-        val full = runCatching { FailureDiagnostics.report(activity, endedAtMs) }.getOrNull()
-            ?: return LabSessionDiagnosticsSlice("{\"records\":[]}", emptyList())
-        val allRecords = full.optJSONArray("records") ?: JSONArray()
-        val windowRecords = JSONArray()
-        val opIds = linkedSetOf<String>()
-        for (index in 0 until allRecords.length()) {
-            val item = allRecords.optJSONObject(index) ?: continue
-            val ts = item.optLong("timestampMs", -1L)
-            if (ts in startedAtMs..endedAtMs) {
-                windowRecords.put(item)
-                val opId = item.optString("operationId")
-                if (opId.isNotBlank()) opIds += opId
-            }
-        }
-        val slice = JSONObject()
-            .put("schemaVersion", full.optInt("schemaVersion", 1))
-            .put("windowStartMs", startedAtMs)
-            .put("windowEndMs", endedAtMs)
-            .put("records", windowRecords)
-        return LabSessionDiagnosticsSlice(slice.toString(2), opIds.toList())
+        return buildLabWindowedDiagnosticsSlice(activity, startedAtMs, endedAtMs)
     }
 
     fun openDraftPreview(draft: LabBundleDraft) {
@@ -699,32 +687,31 @@ internal class LabWorkbenchHost(
                     }
                     return@execute
                 }
-                val fileName = "rear_shot_${clock()}.png"
-                runCatching { engine.attachScreenshot(fileName, png) }
-                    .onSuccess { updated ->
-                        activity.runOnUiThread {
-                            when (updated) {
-                                is LabSessionCaptureState.RECORDING ->
-                                    uiState = uiState.copy(
-                                        sessionCaptureState = updated,
-                                        statusNotice = "已附加可选截图（预览页默认不勾选）",
-                                        errorNotice = null,
-                                    )
-                                is LabSessionCaptureState.COMPLETED -> finishSessionCapture(updated)
-                                LabSessionCaptureState.IDLE -> Unit
-                            }
-                        }
+                val updated = runCatching {
+                    attachLabScreenshot(engine, clock(), png) {
+                        recordLabScreenshotFailure(activity, clock())
                     }
-                    .onFailure { error ->
-                        recordLabFailure(
-                            FailureDiagnostics.Stage.CAPTURE,
-                            FailureDiagnostics.Reason.CAPTURE_FAILED,
-                            FailureDiagnostics.Feature.SCREENSHOT,
-                        )
-                        activity.runOnUiThread {
-                            uiState = uiState.copy(errorNotice = error.message ?: error.javaClass.simpleName)
-                        }
+                }
+                if (updated.isFailure) {
+                    val error = updated.exceptionOrNull()
+                    activity.runOnUiThread {
+                        uiState = uiState.copy(errorNotice = error?.message ?: "截图数据无效，未附加到采样包")
                     }
+                    return@execute
+                }
+                val updatedState = updated.getOrThrow()
+                activity.runOnUiThread {
+                    when (updatedState) {
+                        is LabSessionCaptureState.RECORDING ->
+                            uiState = uiState.copy(
+                                sessionCaptureState = updatedState,
+                                statusNotice = "已附加可选截图（预览页默认不勾选）",
+                                errorNotice = null,
+                            )
+                        is LabSessionCaptureState.COMPLETED -> finishSessionCapture(updatedState)
+                        LabSessionCaptureState.IDLE -> Unit
+                    }
+                }
             }
         }
 
@@ -904,11 +891,15 @@ internal fun LabWorkbenchScreen(
 
                 item("files_section") { AppSection(strings.previewTitle) }
                 itemsIndexed(preview.entries, key = { _, item -> item.path }) { _, entry ->
+                    val imageBytes = state.draft?.entries?.firstOrNull { it.path == entry.path }
+                        ?.takeIf { it.category == "attachment" }?.content
                     PreviewEntryCard(
                         entry = entry,
                         checked = entry.path in state.selectedPaths,
                         expanded = entry.path in state.expandedPaths,
                         optionalLabel = strings.optionalAttachmentLabel,
+                        imagePreviewUnavailable = strings.imagePreviewUnavailable,
+                        imageBytes = imageBytes,
                         onToggleOptional = { actions.toggleOptionalFile(entry.path) },
                         onToggleExpand = { actions.toggleFilePreview(entry.path) },
                     )
@@ -1152,6 +1143,8 @@ private fun PreviewEntryCard(
     checked: Boolean,
     expanded: Boolean,
     optionalLabel: String,
+    imagePreviewUnavailable: String,
+    imageBytes: ByteArray?,
     onToggleOptional: () -> Unit,
     onToggleExpand: () -> Unit,
 ) {
@@ -1160,7 +1153,7 @@ private fun PreviewEntryCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = entry.textPreview != null, onClick = onToggleExpand)
+                    .clickable(enabled = entry.textPreview != null || imageBytes != null, onClick = onToggleExpand)
                     .padding(horizontal = 18.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1200,59 +1193,153 @@ private fun PreviewEntryCard(
                     )
                 }
             }
-            AppSettingsReveal(visible = expanded && entry.textPreview != null) {
-                val fullText = entry.textPreview.orEmpty()
-                val initialLimit = 12_000
-                var showFullContent by remember(entry.path) { mutableStateOf(false) }
-                val visibleText = if (showFullContent || fullText.length <= initialLimit) {
-                    fullText
-                } else {
-                    fullText.take(initialLimit)
-                }
-                AppDivider()
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(AppPalette.text().copy(alpha = 0.04f))
-                            .heightIn(max = if (showFullContent) 420.dp else 220.dp)
-                            .verticalScroll(rememberScrollState())
-                            .horizontalScroll(rememberScrollState())
-                            .padding(12.dp)
-                            .testTag("lab_preview_content_${entry.path}"),
-                    ) {
-                        SelectionContainer {
-                            Text(
-                                text = visibleText,
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = AppPalette.text(),
-                            )
-                        }
-                    }
-                    if (!showFullContent && fullText.length > initialLimit) {
-                        TextButton(
-                            text = "展开完整脱敏内容（共 ${fullText.length} 字符）",
-                            onClick = { showFullContent = true },
+            AppSettingsReveal(visible = expanded && (entry.textPreview != null || imageBytes != null)) {
+                if (imageBytes != null) {
+                    val thumbnail = remember(entry.path, imageBytes) { decodeLabScreenshotPreview(imageBytes) }
+                    AppDivider()
+                    if (thumbnail != null) {
+                        Image(
+                            bitmap = thumbnail.asImageBitmap(),
+                            contentDescription = optionalLabel,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("lab_preview_show_full_${entry.path}"),
-                            minHeight = 48.dp,
-                            cornerRadius = 14.dp,
-                            colors = ButtonDefaults.textButtonColors(),
+                                .heightIn(max = 320.dp)
+                                .testTag("lab_preview_image_${entry.path}"),
                         )
+                    } else {
+                        Text(
+                            text = imagePreviewUnavailable,
+                            fontSize = 13.sp,
+                            color = AppPalette.secondary(),
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                        )
+                    }
+                } else {
+                    val fullText = entry.textPreview.orEmpty()
+                    val initialLimit = 12_000
+                    var showFullContent by remember(entry.path) { mutableStateOf(false) }
+                    val visibleText = if (showFullContent || fullText.length <= initialLimit) {
+                        fullText
+                    } else {
+                        fullText.take(initialLimit)
+                    }
+                    AppDivider()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(AppPalette.text().copy(alpha = 0.04f))
+                                .heightIn(max = if (showFullContent) 420.dp else 220.dp)
+                                .verticalScroll(rememberScrollState())
+                                .horizontalScroll(rememberScrollState())
+                                .padding(12.dp)
+                                .testTag("lab_preview_content_${entry.path}"),
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = visibleText,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = AppPalette.text(),
+                                )
+                            }
+                        }
+                        if (!showFullContent && fullText.length > initialLimit) {
+                            TextButton(
+                                text = "展开完整脱敏内容（共 ${fullText.length} 字符）",
+                                onClick = { showFullContent = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("lab_preview_show_full_${entry.path}"),
+                                minHeight = 48.dp,
+                                cornerRadius = 14.dp,
+                                colors = ButtonDefaults.textButtonColors(),
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+internal fun decodeLabScreenshotPreview(bytes: ByteArray): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > 960 || bounds.outHeight / sampleSize > 960) sampleSize *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+    })
+}
+
+internal fun attachLabScreenshot(
+    engine: LabSessionCaptureEngine,
+    capturedAtMs: Long,
+    pngBytes: ByteArray,
+    onFailure: () -> Unit,
+): LabSessionCaptureState {
+    try {
+        val decoded = decodeLabScreenshotPreview(pngBytes)
+            ?: throw IllegalArgumentException("截图数据无效，未附加到采样包")
+        decoded.recycle()
+        return engine.attachScreenshot("rear_shot_$capturedAtMs", pngBytes)
+    } catch (error: Exception) {
+        onFailure()
+        throw error
+    }
+}
+
+internal fun recordLabScreenshotFailure(context: Context, timestampMs: Long): String {
+    val operationId = UUID.randomUUID().toString()
+    FailureDiagnostics.record(
+        context,
+        FailureDiagnostics.Record(
+            operationId = operationId,
+            timestampMs = timestampMs,
+            feature = FailureDiagnostics.Feature.SCREENSHOT,
+            entry = FailureDiagnostics.Entry.PAGE,
+            stage = FailureDiagnostics.Stage.CAPTURE,
+            outcome = FailureDiagnostics.Outcome.FAILED,
+            reason = FailureDiagnostics.Reason.CAPTURE_FAILED,
+            evidence = emptySet(),
+        ),
+    )
+    return operationId
+}
+
+internal fun buildLabWindowedDiagnosticsSlice(
+    context: Context,
+    startedAtMs: Long,
+    endedAtMs: Long,
+): LabSessionDiagnosticsSlice {
+    val full = runCatching { FailureDiagnostics.report(context, endedAtMs) }.getOrNull()
+        ?: return LabSessionDiagnosticsSlice("{\"records\":[]}", emptyList())
+    val allRecords = full.optJSONArray("records") ?: JSONArray()
+    val windowRecords = JSONArray()
+    val operationIds = linkedSetOf<String>()
+    for (index in 0 until allRecords.length()) {
+        val record = allRecords.optJSONObject(index) ?: continue
+        if (record.optLong("timestampMs", -1L) in startedAtMs..endedAtMs) {
+            windowRecords.put(record)
+            record.optString("operationId").takeIf(String::isNotBlank)?.let(operationIds::add)
+        }
+    }
+    val slice = JSONObject()
+        .put("schemaVersion", full.optInt("schemaVersion", 1))
+        .put("windowStartMs", startedAtMs)
+        .put("windowEndMs", endedAtMs)
+        .put("records", windowRecords)
+    return LabSessionDiagnosticsSlice(slice.toString(2), operationIds.toList())
 }
 
 @Composable

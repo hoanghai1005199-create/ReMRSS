@@ -52,34 +52,29 @@ class LabDeviceProbeEngine(
 
         val compatibility = read("compatibility_diagnostics") { bridge.getCompatibilityDiagnosticsRaw() }
         val rearState = read("rear_display_state") { bridge.getRearDisplayStateRaw() }
-        val physicalId = read("rear_physical_display_id") { bridge.getRearPhysicalDisplayId() }
         val castViewport = read("rear_cast_viewport") { bridge.getRearCastViewportRaw() }
-        val cutoutGeometry = castViewport?.let { viewport ->
-            runCatching { JSONObject().put("rearCastViewport", JSONObject(viewport)).toString(2) }.getOrNull()
-        }
-        if (cutoutGeometry == null) {
-            gaps += LabKnownGap("camera_cutout_geometry", "unavailable", "Rear cast viewport did not provide structured safe-area geometry.")
-        }
-        val display = read("dumpsys_display") { bridge.runShellReadOnly("dumpsys display") }
-        val window = read("dumpsys_window_displays") { bridge.runShellReadOnly("dumpsys window displays") }
+        val displayDump = if (!LabDeviceSnapshotProjection.hasDisplayInventory(compatibility, rearState)) {
+            read("dumpsys_display") { bridge.runShellReadOnly("dumpsys display") }
+        } else null
         val input = read("dumpsys_input") { bridge.runShellReadOnly("dumpsys input") }
         val getevent = read("input_devices_getevent") { bridge.runShellReadOnly("getevent -pl") }
-        val launchers = read("launcher_candidates") {
-            bridge.runShellReadOnly("cmd package query-activities -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
+        val snapshot = LabDeviceSnapshotProjection.project(
+            compatibility, rearState, castViewport, displayDump, input, getevent,
+        )
+        if (snapshot.viewportJson == null) {
+            gaps += LabKnownGap("camera_cutout_geometry", "unavailable", "Rear cast viewport did not provide structured safe-area geometry.")
         }
 
         val entries = mutableListOf(
-            textEntry("snapshots/compatibility_raw.json", compatibility ?: "{}", "snapshot"),
-            textEntry("snapshots/camera_cutout_geometry.json", cutoutGeometry ?: "{\"available\":false}", "snapshot"),
-            textEntry("snapshots/rear_display_state.json", JSONObject()
-                .put("rearDisplayState", rearState ?: JSONObject.NULL)
-                .put("rearPhysicalDisplayId", physicalId ?: JSONObject.NULL)
-                .put("rearCastViewport", castViewport ?: JSONObject.NULL).toString(2), "snapshot"),
-            textEntry("snapshots/dumpsys_display.txt", relevantSlice(display, "display"), "snapshot"),
-            textEntry("snapshots/dumpsys_window_displays.txt", relevantSlice(window, "display", "rear", "window"), "snapshot"),
-            textEntry("snapshots/dumpsys_input.txt", relevantSlice(input, "input", "device", "display", "rear"), "snapshot"),
-            textEntry("snapshots/input_devices_getevent.txt", getevent.orEmpty(), "snapshot"),
-            textEntry("snapshots/launcher_candidates.txt", launchers.orEmpty(), "snapshot")
+            textEntry("snapshots/compatibility_raw.json", snapshot.compatibilityJson, "snapshot"),
+            textEntry("snapshots/camera_cutout_geometry.json", JSONObject()
+                .put("rearCastViewport", snapshot.viewportJson?.let(::JSONObject) ?: JSONObject.NULL).toString(2), "snapshot"),
+            textEntry("snapshots/rear_display_state.json", snapshot.rearStateJson, "snapshot"),
+            textEntry("snapshots/dumpsys_display.txt", snapshot.displayText, "snapshot"),
+            textEntry("snapshots/dumpsys_window_displays.txt", snapshot.windowText, "snapshot"),
+            textEntry("snapshots/dumpsys_input.txt", snapshot.inputText, "snapshot"),
+            textEntry("snapshots/input_devices_getevent.txt", snapshot.geteventText, "snapshot"),
+            textEntry("snapshots/launcher_candidates.txt", "[]", "snapshot")
         )
         try {
             val diagnostics = failureDiagnostics()
@@ -112,15 +107,4 @@ class LabDeviceProbeEngine(
         )
     }
 
-    private fun relevantSlice(raw: String?, vararg keywords: String): String {
-        if (raw.isNullOrBlank()) return ""
-        val lines = raw.lines()
-        val selected = BooleanArray(lines.size)
-        lines.forEachIndexed { index, line ->
-            if (keywords.any { line.contains(it, ignoreCase = true) }) {
-                for (neighbor in (index - 1).coerceAtLeast(0)..(index + 1).coerceAtMost(lines.lastIndex)) selected[neighbor] = true
-            }
-        }
-        return lines.filterIndexed { index, _ -> selected[index] }.joinToString("\n")
-    }
 }

@@ -1,6 +1,5 @@
 package top.zainzh.rearscreen.lab
 
-import org.json.JSONObject
 import java.time.Instant
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -36,12 +35,7 @@ class LabPrivilegedSessionCaptureSource(
     private val bridge: LabPrivilegedBridge,
     private val logcatReader: (startedAtMs: Long, endedAtMs: Long) -> String,
 ) : LabSessionCaptureSource {
-    override fun captureStateSnapshot(): String = JSONObject()
-        .put("compatibilityDiagnostics", bridge.getCompatibilityDiagnosticsRaw() ?: JSONObject.NULL)
-        .put("rearDisplayState", bridge.getRearDisplayStateRaw() ?: JSONObject.NULL)
-        .put("rearPhysicalDisplayId", bridge.getRearPhysicalDisplayId() ?: JSONObject.NULL)
-        .put("rearCastViewport", bridge.getRearCastViewportRaw() ?: JSONObject.NULL)
-        .toString(2)
+    override fun captureStateSnapshot(): String = LabDeviceSnapshotProjection.sessionSnapshot(bridge)
 
     override fun readLogcat(startedAtMs: Long, endedAtMs: Long): String =
         logcatReader(startedAtMs, endedAtMs)

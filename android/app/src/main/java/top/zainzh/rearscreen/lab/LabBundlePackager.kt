@@ -18,7 +18,7 @@ class LabBundlePackager {
     )
 
     fun preview(draft: LabBundleDraft): LabBundlePreview {
-        val prepared = draft.entries.map(::prepare)
+        val prepared = draft.entries.map { prepare(it, draft.captureMode) }
         val counts = sumCounts(prepared.filter { it.source.selected })
         return LabBundlePreview(
             prepared.map { item ->
@@ -39,7 +39,8 @@ class LabBundlePackager {
         releaseIsolationOverride: LabReleaseIsolationState? = null,
     ): File {
         require(selectedPaths.all { path -> draft.entries.any { it.path == path } }) { "selectedPaths contains an unknown entry" }
-        val included = draft.entries.filter { it.path in selectedPaths }.sortedBy { it.optional }.map(::prepare).toMutableList()
+        val included = draft.entries.filter { it.path in selectedPaths }.sortedBy { it.optional }
+            .map { prepare(it, draft.captureMode) }.toMutableList()
         val dropped = ArrayList<String>()
         val knownGaps = draft.knownGaps.toMutableList()
         var contentTruncated = false
@@ -99,7 +100,7 @@ class LabBundlePackager {
         }
     }
 
-    private fun prepare(entry: LabBundleEntry): PreparedEntry {
+    private fun prepare(entry: LabBundleEntry, captureMode: String): PreparedEntry {
         require(isSafePath(entry.path)) { "unsafe archive path: ${entry.path}" }
         val expectedCategory = when (entry.path.substringBefore('/')) {
             "snapshots" -> "snapshot"
@@ -119,6 +120,11 @@ class LabBundlePackager {
         val isJsonPath = entry.path.endsWith(".json", ignoreCase = true)
         val redacted = if (isJsonPath) LabRedactor.redactJsonDocument(decoded) else LabRedactor.redact(decoded)
         if (isJsonPath) requireValidJson(redacted.text, entry.path)
+        if (captureMode == "SESSION_CAPTURE" && entry.path == "logs/session_logcat.txt") {
+            require(LabSessionLogcatFilter.hasSafeSummaryLines(redacted.text)) {
+                "Log entry contains text outside the restricted timestamp summary: ${entry.path}"
+            }
+        }
         val counts = entry.redactionCounts.toMutableMap()
         redacted.countsByRule.forEach { (name, count) -> counts[name] = (counts[name] ?: 0) + count }
         return PreparedEntry(entry, redacted.text.toByteArray(Charsets.UTF_8), counts, true)

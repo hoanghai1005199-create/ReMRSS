@@ -23,6 +23,9 @@ class PrivateDocumentsTest(unittest.TestCase):
             "task_plan.md", "docs/findings.md", "nested/DEV-DOCS/log.md", "Progress.md",
             "remrss-lab-device-probe.zip", "backup.remrss-lab.zip", "remrss-adb-session.zip",
             "lab-bundles-raw/capture.zip", ".local/lab-bundles/capture.zip",
+            "android/app/build/tmp/lab-overrides-bundle/capture.zip",
+            "android/app/build/tmp/lab-overrides-bundle/capture-defaults.zip",
+            "android/.kotlin/sessions/session123.bin",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(is_private_path(path))
@@ -54,6 +57,9 @@ class PrivateDocumentsTest(unittest.TestCase):
         paths = [
             "remrss-lab-device-probe.zip", "backup.remrss-lab.zip", "remrss-adb-session.zip",
             "lab-bundles-raw/capture.zip", ".local/lab-bundles/capture.zip",
+            "android/app/build/tmp/lab-overrides-bundle/capture.zip",
+            "android/app/build/tmp/lab-overrides-bundle/capture-defaults.zip",
+            "android/.kotlin/sessions/session123.bin",
         ]
         result = self.run_guard(paths)
         self.assertEqual(result.returncode, 1)
@@ -61,11 +67,19 @@ class PrivateDocumentsTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn(path, result.stderr)
 
+    def test_reflow_runner_does_not_load_private_environment_or_user_paths(self):
+        source = (GUARD.parents[1] / "tools/test_device_fixture_reflow.py").read_text()
+        self.assertNotRegex(source, r"/Users/[^/\s]+")
+        self.assertNotIn(".local/", source)
+
     def test_gitignore_covers_raw_sample_archive_names_and_directories(self):
         root = GUARD.parents[1]
         paths = [
             "remrss-lab-device-probe.zip", "backup.remrss-lab.zip", "remrss-adb-session.zip",
             "lab-bundles-raw/capture.zip", ".local/lab-bundles/capture.zip",
+            "android/app/build/tmp/lab-overrides-bundle/capture.zip",
+            "android/app/build/tmp/lab-overrides-bundle/capture-defaults.zip",
+            "android/.kotlin/sessions/session123.bin",
         ]
         for path in paths:
             with self.subTest(path=path):

@@ -1,5 +1,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+    <application
+        android:fullBackupContent="@xml/lab_bundle_backup_rules"
+        android:dataExtractionRules="@xml/lab_bundle_data_extraction_rules">
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.labbundles"
+            android:enabled="${labBundleProviderEnabled}"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/lab_bundle_paths" />
+        </provider>
+        <meta-data
+            android:name="top.zainzh.rearscreen.LAB_DIAGNOSTICS"
+            android:value="${labBundleProviderEnabled}" />
         <activity
             android:name=".FixtureUpdateActivity"
             android:exported="false" />

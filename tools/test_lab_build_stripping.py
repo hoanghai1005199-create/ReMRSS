@@ -34,7 +34,9 @@ def fake_dex(descriptor: str) -> bytes:
 
 
 def fake_apk(path: Path, package: str, label: str, scheme: str, descriptors: list[str], lab_icon: bool,
-             include_provider: bool | None = None, include_lab_marker: bool | None = None) -> None:
+             include_provider: bool | None = None, include_lab_marker: bool | None = None,
+             extra_resources: tuple[str, ...] = (), omit_resources: tuple[str, ...] = (),
+             resource_encoding: str = "utf-8") -> None:
     include_provider = lab_icon if include_provider is None else include_provider
     include_lab_marker = lab_icon if include_lab_marker is None else include_lab_marker
     metadata = (
@@ -61,11 +63,14 @@ def fake_apk(path: Path, package: str, label: str, scheme: str, descriptors: lis
             resources = (
                 "app_name_compatibility Yingqiao Lab 映桥 联调版 映橋 聯調版 "
                 "lab_disclaimer_title lab_disclaimer_body lab_updates_disabled_summary "
+                "lab_probe_preview_privacy lab_bundle_image_preview_unavailable "
                 "ic_launcher_compat"
             )
         else:
             resources = "app_name Yingqiao"
-        apk.writestr("resources.arsc", resources.encode())
+        resources = " ".join(resource for resource in resources.split() if resource not in omit_resources)
+        resources += " " + " ".join(extra_resources)
+        apk.writestr("resources.arsc", resources.encode(resource_encoding))
 
 
 class DexDescriptorTests(unittest.TestCase):
@@ -84,6 +89,33 @@ class ApkContractTests(unittest.TestCase):
             fake_apk(compat, "top.zainzh.rearscreen.compat", "Yingqiao Lab", "mrss-compat",
                      ["Ltop/zainzh/rearscreen/lab/LabDiagnosticsEntry;"], True)
             gate.check_apks(release, compat, use_sdk_tools=False)
+
+    def test_requires_preview_copy_in_compatibility_resources(self):
+        for marker in ("lab_probe_preview_privacy", "lab_bundle_image_preview_unavailable"):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                release, compat = root / "release.apk", root / "compat.apk"
+                fake_apk(release, "top.zainzh.rearscreen", "Yingqiao", "mrss",
+                         ["Ltop/zainzh/rearscreen/MainActivity;"], False)
+                fake_apk(compat, "top.zainzh.rearscreen.compat", "Yingqiao Lab", "mrss-compat",
+                         ["Ltop/zainzh/rearscreen/lab/LabDiagnosticsEntry;"], True,
+                         omit_resources=(marker,))
+                with self.assertRaisesRegex(AssertionError, "compatibility APK is missing lab resources"):
+                    gate.check_apks(release, compat, use_sdk_tools=False)
+
+    def test_rejects_preview_copy_left_in_release_in_both_encodings(self):
+        for marker in ("lab_probe_preview_privacy", "lab_bundle_image_preview_unavailable"):
+            for encoding in ("utf-8", "utf-16le"):
+                with self.subTest(marker=marker, encoding=encoding), tempfile.TemporaryDirectory() as temporary:
+                    root = Path(temporary)
+                    release, compat = root / "release.apk", root / "compat.apk"
+                    fake_apk(release, "top.zainzh.rearscreen", "Yingqiao", "mrss",
+                             ["Ltop/zainzh/rearscreen/MainActivity;"], False,
+                             extra_resources=(marker,), resource_encoding=encoding)
+                    fake_apk(compat, "top.zainzh.rearscreen.compat", "Yingqiao Lab", "mrss-compat",
+                             ["Ltop/zainzh/rearscreen/lab/LabDiagnosticsEntry;"], True)
+                    with self.assertRaisesRegex(AssertionError, "release APK contains lab-only resources"):
+                        gate.check_apks(release, compat, use_sdk_tools=False)
 
     def test_rejects_lab_class_left_in_release(self):
         with tempfile.TemporaryDirectory() as temporary:

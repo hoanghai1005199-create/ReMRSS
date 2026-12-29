@@ -48,6 +48,12 @@ def validate_inputs(platform_tools):
     for name in REQUIRED_COLLECTOR_FILES:
         if not (WINDOWS_DIR / name).is_file():
             raise ValueError(f"采集器文件缺失：{WINDOWS_DIR / name}")
+    if not (WINDOWS_DIR / "remrss-adb-collect.ps1").read_bytes().startswith(b"\xef\xbb\xbf"):
+        raise ValueError("PowerShell 脚本必须使用 UTF-8 BOM，以兼容 Windows PowerShell 5.1。")
+    try:
+        (WINDOWS_DIR / "Start-ReMRSS-Collector.bat").read_text(encoding="ascii")
+    except UnicodeDecodeError as error:
+        raise ValueError("批处理启动器必须保持 ASCII 编码，避免修改调用方控制台代码页。") from error
 
 
 def package(platform_tools, output):

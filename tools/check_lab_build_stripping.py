@@ -16,6 +16,8 @@ LAB_RESOURCE_MARKERS = (
     b"lab_disclaimer_title",
     b"lab_disclaimer_body",
     b"lab_updates_disabled_summary",
+    b"lab_probe_preview_privacy",
+    b"lab_bundle_image_preview_unavailable",
     b"ic_launcher_compat",
     "Yingqiao Lab".encode(),
     "映桥 联调版".encode(),
@@ -166,12 +168,14 @@ def check_apks(release_apk: Path, compat_apk: Path, use_sdk_tools: bool = True) 
             raise AssertionError("compatibility APK is missing its lab entry class")
 
         release_resources = _resource_table(release)
-        leftovers = [marker.decode() for marker in LAB_RESOURCE_MARKERS if marker in release_resources]
+        leftovers = [marker.decode() for marker in LAB_RESOURCE_MARKERS
+                     if _contains_resource_text(release_resources, marker.decode())]
         if leftovers:
             raise AssertionError("release APK contains lab-only resources: " + ", ".join(leftovers))
         compat_resources = _resource_table(compat)
         required = ("app_name_compatibility", "lab_disclaimer_title", "lab_disclaimer_body",
-                    "lab_updates_disabled_summary", "Yingqiao Lab", "映桥 联调版",
+                    "lab_updates_disabled_summary", "lab_probe_preview_privacy",
+                    "lab_bundle_image_preview_unavailable", "Yingqiao Lab", "映桥 联调版",
                     "映橋 聯調版", "ic_launcher_compat")
         missing = [marker for marker in required if not _contains_resource_text(compat_resources, marker)]
         if missing:

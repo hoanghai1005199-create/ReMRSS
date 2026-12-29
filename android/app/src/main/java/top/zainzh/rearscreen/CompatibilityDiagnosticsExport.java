@@ -9,7 +9,7 @@ import java.util.Set;
 import java.util.Arrays;
 
 /** Projects the legacy privileged snapshot onto explicit, content-safe compatibility fields. */
-final class CompatibilityDiagnosticsExport {
+public final class CompatibilityDiagnosticsExport {
     private static final Pattern LEGACY_EVENT = Pattern.compile("^(\\d{13}) ([A-Za-z0-9_]{1,80})(?: .*)?$");
     private static final Pattern SAFE_TOKEN = Pattern.compile("[A-Za-z0-9_]{1,80}");
     private static final Pattern SAFE_NAME = Pattern.compile("[\\p{L}\\p{N} _().-]{1,80}");
@@ -65,6 +65,16 @@ final class CompatibilityDiagnosticsExport {
         } catch (Exception ignored) {
             try { result.put("knownGaps", new JSONArray().put("legacy_projection_incomplete")); }
             catch (Exception ignoredAgain) { }
+        }
+        return result;
+    }
+
+    /** Small compatibility projection used by the lab session archive without launcher details. */
+    public static JSONObject projectForLabSession(JSONObject source) throws org.json.JSONException {
+        JSONObject projected = project(source);
+        JSONObject result = new JSONObject();
+        for (String key : new String[]{"display", "virtualCast", "inputProxy", "events"}) {
+            if (projected.has(key)) result.put(key, projected.get(key));
         }
         return result;
     }

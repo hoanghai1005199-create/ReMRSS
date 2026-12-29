@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end reflow tests for real L2 and L3 archive layouts."""
+"""Exercise archive generation and reflow with controlled L2/L3 fixture data."""
 import hashlib
 import json
 import os
@@ -139,13 +139,7 @@ def main():
             elif packaged_manifest["captureMode"] == "DEVICE_PROBE":
                 raise AssertionError(f"DEVICE_PROBE did not preserve a touchscreen: {archive}")
             assert sample["sanitizedExcerpts"]["rearDisplayId"] == 1
-            expected_launchers = (
-                ["com.example.launcher/.MainActivity"]
-                if packaged_manifest["captureSource"] == "L2_LAB_APK"
-                and packaged_manifest["captureMode"] == "DEVICE_PROBE"
-                else []
-            )
-            assert sample["launchers"] == expected_launchers, (archive, sample["launchers"])
+            assert sample["launchers"] == [], (archive, sample["launchers"])
             if packaged_manifest["captureSource"] == "L2_LAB_APK":
                 assert sample["geometry"]["safeTopPx"] == 28
                 assert sample["geometry"]["safeBottomPx"] == 0
@@ -196,7 +190,7 @@ def main():
         raw_path = ROOT / "lab-bundles-raw/volunteer.remrss-lab.zip"
         ignored = subprocess.run(["git", "check-ignore", "-q", str(raw_path)], cwd=ROOT).returncode == 0
         assert ignored, f"raw archive is not ignored: {raw_path}"
-    print("PASS L2-engine/L3-collector DEVICE_PROBE and SESSION_CAPTURE reflow, privacy refusal, repository samples, and raw archive ignore")
+    print("PASS generated L2/L3 fixture-archive reflow, privacy refusal, repository samples, and raw archive ignore")
 
 
 if __name__ == "__main__":

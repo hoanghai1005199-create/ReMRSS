@@ -14,24 +14,32 @@ import java.util.zip.ZipFile
 
 class LabSessionCaptureEngineTest {
     @Test
-    fun acceptsRealEpochAndThreadtimeLogcatFormats() {
+    fun retainsTimestampSummariesAndDropsUnattributedRuntimeBodies() {
         val localBase = LocalDateTime.of(2026, 12, 7, 14, 0, 0)
         val startedAt = localBase.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val epochSeconds = startedAt / 1000L
         val filter = LabSessionLogcatFilter()
         val epoch = filter.filter(
-            "$epochSeconds.100000  123  456 E AndroidRuntime: epoch failure",
+            "$epochSeconds.100000  123  456 E AndroidRuntime: PRIVATE_EPOCH_CRASH_BODY\n" +
+                "$epochSeconds.200000  123  456 I ReMRSS: SAFE_EPOCH_MESSAGE",
             startedAt,
             startedAt + 500
         )
         val threadtime = filter.filter(
-            "12-07 14:00:00.100  123  456 E AndroidRuntime: threadtime failure",
+            "12-07 14:00:00.100  123  456 E AndroidRuntime: PRIVATE_THREADTIME_CRASH_BODY\n" +
+                "12-07 14:00:00.200  123  456 I ReMRSS: SAFE_THREADTIME_MESSAGE",
             startedAt,
             startedAt + 500
         )
 
-        assertTrue(epoch.text.contains("epoch failure"))
-        assertTrue(threadtime.text.contains("threadtime failure"))
+        assertTrue(epoch.text.contains("timestampMs=${startedAt + 200}"))
+        assertTrue(threadtime.text.contains("timestampMs=${startedAt + 200}"))
+        assertFalse(epoch.text.contains("PRIVATE_EPOCH_CRASH_BODY"))
+        assertFalse(threadtime.text.contains("PRIVATE_THREADTIME_CRASH_BODY"))
+        assertFalse(epoch.text.contains("SAFE_EPOCH_MESSAGE"))
+        assertFalse(threadtime.text.contains("SAFE_THREADTIME_MESSAGE"))
+        assertEquals(1, epoch.droppedThirdPartyLines)
+        assertEquals(1, threadtime.droppedThirdPartyLines)
     }
 
     @Test
@@ -51,12 +59,17 @@ class LabSessionCaptureEngineTest {
             endedAtMs = 1_800_000_000_500L
         )
 
-        assertTrue(result.text.contains("rear display connected"))
-        assertTrue(result.text.contains("apply failed pandora archive validation"))
-        assertTrue(result.text.contains("launcher_candidates pandora ready"))
-        assertTrue(result.text.contains("REDACTED_CREDENTIAL"))
-        assertTrue(result.text.contains("rear route ready"))
-        assertTrue(result.text.contains("display state=ON"))
+        assertTrue(result.text.contains("I/ReMRSS: timestampMs="))
+        assertTrue(result.text.contains("W/AiRearWallpaper: timestampMs="))
+        assertTrue(result.text.contains("I/RearCompatibility: timestampMs="))
+        assertTrue(result.text.contains("I/ReMRSS: timestampMs="))
+        assertTrue(result.text.contains("W/DisplayManager: timestampMs="))
+        assertFalse(result.text.contains("rear display connected"))
+        assertFalse(result.text.contains("pandora archive validation"))
+        assertFalse(result.text.contains("launcher_candidates pandora ready"))
+        assertFalse(result.text.contains("rear route ready"))
+        assertFalse(result.text.contains("display state=ON"))
+        assertFalse(result.text.contains("AndroidRuntime"))
         assertFalse(result.text.contains("private purchase history"))
         assertFalse(result.text.contains("private notification body"))
         assertFalse(result.text.contains("123456789012345"))
@@ -189,11 +202,11 @@ class LabSessionCaptureEngineTest {
     @Test
     fun oversizedLogcatKeepsCoreAndRecentErrorWithinFiveMibZipAndValidatesSchema() {
         var now = 1_800_000_000_000L
-        val filler = "1800000000.100 1 1 I ReMRSS: ${"x".repeat(2048)}\n"
+        val filler = "1800000000.100 1 1 I ReMRSS: x\n"
         val source = FakeCaptureSource().apply {
             logcatText = buildString {
                 append("1800000000.050 1 1 E ReMRSS: earliest-error\n")
-                repeat(3_200) { append(filler) }
+                repeat(140_000) { append(filler) }
                 append("1800000001.900 1 1 E ReMRSS: latest-error IMEI=123456789012345\n")
                 append("1800000001.950 1 1 I ReMRSS: newest-tail\n")
             }
@@ -205,10 +218,13 @@ class LabSessionCaptureEngineTest {
         assertEquals(LabSessionCaptureEngine.MAX_ARCHIVE_BYTES, completed.draft.sizeLimitBytes)
         assertTrue(completed.draft.knownGaps.any { it.probe == "session_logcat" && it.reason == "truncated_size_cap" })
         val log = completed.draft.entries.single { it.path == "logs/session_logcat.txt" }.content.toString(Charsets.UTF_8)
-        assertTrue(log.contains("latest-error"))
-        assertTrue(log.contains("earliest-error"))
-        assertTrue(log.contains("newest-tail"))
-        assertTrue(log.length < source.logcatText!!.length)
+        assertTrue(log.contains("timestampMs=1800000000050"))
+        assertTrue(log.contains("timestampMs=1800000001900"))
+        assertTrue(log.contains("timestampMs=1800000001950"))
+        assertFalse(log.contains("earliest-error"))
+        assertFalse(log.contains("latest-error"))
+        assertFalse(log.contains("newest-tail"))
+        assertTrue(log.toByteArray(Charsets.UTF_8).size <= LabSessionCaptureEngine.MAX_ARCHIVE_BYTES)
         assertTrue(completed.draft.entries.any { it.path == "diagnostics/failure_diagnostics.json" })
         assertTrue(completed.draft.entries.any { it.path == "snapshots/before_state.json" })
         assertTrue(completed.draft.entries.any { it.path == "snapshots/after_state.json" })
@@ -222,6 +238,10 @@ class LabSessionCaptureEngineTest {
             assertNotNull(zip.getEntry("diagnostics/failure_diagnostics.json"))
             assertNotNull(zip.getEntry("snapshots/before_state.json"))
             assertNotNull(zip.getEntry("snapshots/after_state.json"))
+            val exportedLog = zip.getInputStream(zip.getEntry("logs/session_logcat.txt")).bufferedReader().readText()
+            assertFalse(exportedLog.contains("earliest-error"))
+            assertFalse(exportedLog.contains("latest-error"))
+            assertTrue(LabSessionLogcatFilter.hasSafeSummaryLines(exportedLog))
             val manifest = zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().readText()
             assertTrue(manifest.contains("truncated_size_cap"))
             val validation = ProcessBuilder("python3", "tools/validate_lab_bundle.py", output.absolutePath)
@@ -230,6 +250,166 @@ class LabSessionCaptureEngineTest {
             assertEquals(message, 0, validation.waitFor())
         }
         output.delete()
+    }
+
+    @Test
+    fun filteredSessionSnapshotAndLogBodiesStayOutOfValidatedZip() {
+        var now = 1_800_000_000_000L
+        val bridge = object : LabPrivilegedBridge {
+            override fun isConnected() = true
+            override fun getCompatibilityDiagnosticsRaw() = """{"displays":[{"id":2,"width":976,"height":596,"density":450,"type":1,"name":"PRIVATE_DISPLAY_NAME","uniqueId":"PRIVATE_UNIQUE_ID"}],"launchers":["com.private.launcher/.HomeActivity"]}"""
+            override fun getRearDisplayStateRaw() = """{"selectedId":2,"width":976,"height":596,"launchers":["com.private.launcher/.HomeActivity"]}"""
+            override fun getRearPhysicalDisplayId() = "PRIVATE_PHYSICAL_DISPLAY_ID"
+            override fun getRearCastViewportRaw() = """{"physicalWidth":976,"physicalHeight":596,"top":28,"bottom":596,"left":0,"right":976,"name":"PRIVATE_DISPLAY_NAME","uniqueId":"PRIVATE_UNIQUE_ID"}"""
+            override fun runShellReadOnly(command: String) = null
+        }
+        val source = LabPrivilegedSessionCaptureSource(bridge) { _, _ ->
+            """1800000000.100 123 123 I/ReMRSS: PRIVATE_APP_LOG_BODY
+                1800000000.200 124 124 E/com.private.shopping: THIRD_PARTY_COMPONENT_AND_BODY
+                1800000000.300 125 125 E/AndroidRuntime: UNRELATED_RUNTIME_CRASH_BODY
+                1800000000.400 126 126 W/DisplayManager: private display name and raw state
+                1800000002.000 127 127 I/ReMRSS: OUTSIDE_CAPTURE_WINDOW
+            """.trimIndent()
+        }
+        val engine = LabSessionCaptureEngine(
+            source = source,
+            clock = { now },
+            timer = LabSessionTimer { _, _ -> LabSessionTimer.Cancellation {} },
+            metadataProvider = LabProbeMetadataProvider {
+                LabProbeMetadata(
+                    LabAppMetadata("top.zainzh.rearscreen.compat", "4.0.0-compat", 40000, "compatibility", "mrss-compat"),
+                    LabDeviceMetadata("Xiaomi", "Xiaomi", "Model-X", "device-x", "Model-X", 36, "16", "OS3", "Build-X", "a".repeat(64)),
+                )
+            },
+            diagnosticsProvider = { start, end ->
+                LabSessionDiagnosticsSlice(
+                    """{"schemaVersion":1,"windowStartMs":$start,"windowEndMs":$end,"records":[
+                        {"operationId":"op-display","timestampMs":$start,"feature":"display","reason":"display_unsupported"},
+                        {"operationId":"op-notification","timestampMs":$end,"feature":"notification","reason":"notification_display_failed"}
+                    ]}""",
+                    listOf("op-display", "op-notification"),
+                )
+            },
+        )
+        engine.start()
+        now += 500
+        val completed = engine.stop("USER_STOP") as LabSessionCaptureState.COMPLETED
+        val output = Files.createTempFile("privacy-session", ".zip").toFile()
+        val selectedPaths = completed.preview.entries.filter { it.selected }.map { it.path }.toSet()
+
+        try {
+            LabBundlePackager().writeZip(completed.draft, selectedPaths, output)
+            val root = findRepositoryRoot()
+            val validation = ProcessBuilder("python3", "tools/validate_lab_bundle.py", output.absolutePath)
+                .directory(root).redirectErrorStream(true).start()
+            val message = validation.inputStream.bufferedReader().readText()
+            assertEquals(message, 0, validation.waitFor())
+            ZipFile(output).use { zip ->
+                val before = zip.getInputStream(zip.getEntry("snapshots/before_state.json")).bufferedReader().readText()
+                val after = zip.getInputStream(zip.getEntry("snapshots/after_state.json")).bufferedReader().readText()
+                val diagnostics = zip.getInputStream(zip.getEntry("diagnostics/failure_diagnostics.json")).bufferedReader().readText()
+                val log = zip.getInputStream(zip.getEntry("logs/session_logcat.txt")).bufferedReader().readText()
+                val archiveText = listOf(before, after, diagnostics, log).joinToString("\n")
+                listOf(
+                    "PRIVATE_DISPLAY_NAME", "PRIVATE_UNIQUE_ID", "PRIVATE_PHYSICAL_DISPLAY_ID",
+                    "com.private.launcher/.HomeActivity", "PRIVATE_APP_LOG_BODY", "THIRD_PARTY_COMPONENT_AND_BODY",
+                    "UNRELATED_RUNTIME_CRASH_BODY", "private display name and raw state", "OUTSIDE_CAPTURE_WINDOW",
+                ).forEach { assertFalse("ZIP leaked $it", archiveText.contains(it)) }
+                val beforeState = JSONObject(before)
+                assertEquals(2, beforeState.getJSONObject("rearDisplayState").getInt("selectedId"))
+                assertEquals(976, beforeState.getJSONObject("rearCastViewport").getInt("physicalWidth"))
+                assertEquals(28, beforeState.getJSONObject("rearCastViewport").getInt("top"))
+                val records = JSONObject(diagnostics).getJSONArray("records")
+                assertEquals(2, records.length())
+                assertEquals("display", records.getJSONObject(0).getString("feature"))
+                assertEquals("notification", records.getJSONObject(1).getString("feature"))
+                assertTrue(LabSessionLogcatFilter.hasSafeSummaryLines(log))
+                completed.preview.entries.filter { it.selected }.forEach { entry ->
+                    assertEquals(entry.textPreview, zip.getInputStream(zip.getEntry(entry.path)).bufferedReader().readText())
+                }
+            }
+        } finally {
+            output.delete()
+        }
+    }
+
+    @Test
+    fun sessionZipKeepsSafeCompatibilityEventsAndVirtualInputStateAcrossTheWindow() {
+        var now = 1_800_000_000_000L
+        var snapshots = 0
+        val bridge = object : LabPrivilegedBridge {
+            override fun isConnected() = true
+            override fun getCompatibilityDiagnosticsRaw(): String {
+                snapshots++
+                val before = snapshots == 1
+                return """{
+                    "display":{"selectedId":2,"displays":[
+                        {"id":0,"type":1,"width":1200,"height":2608,"density":480,"rotation":0},
+                        {"id":2,"type":1,"width":976,"height":596,"density":450,"rotation":0,"state":2}
+                    ]},
+                    "events":["1800000000100 virtual_start_failed detail=PRIVATE_EVENT_BODY",
+                              "1800000000200 unknown_event detail=PRIVATE_UNKNOWN_BODY"],
+                    "virtualCast":{"state":"RUNNING","outputAvailable":${!before},"resourcesStopped":$before,
+                                   "display":2,"density":450,"reason":"PRIVATE_REASON"},
+                    "inputProxy":{"state":"STOPPED","outputAvailable":${!before},"resourcesStopped":$before,
+                                   "events":4,"reason":"PRIVATE_REASON"},
+                    "launchers":["com.private.launcher/.HomeActivity"]
+                }"""
+            }
+            override fun getRearDisplayStateRaw() = "{}"
+            override fun getRearPhysicalDisplayId() = "PRIVATE_PHYSICAL_ID"
+            override fun getRearCastViewportRaw() = "{}"
+            override fun runShellReadOnly(command: String) = null
+        }
+        val engine = LabSessionCaptureEngine(
+            source = LabPrivilegedSessionCaptureSource(bridge) { _, _ -> "" },
+            clock = { now },
+            timer = LabSessionTimer { _, _ -> LabSessionTimer.Cancellation {} },
+            metadataProvider = LabProbeMetadataProvider {
+                LabProbeMetadata(
+                    LabAppMetadata("top.zainzh.rearscreen.compat", "4.0.0-compat", 40000, "compatibility", "mrss-compat"),
+                    LabDeviceMetadata("Xiaomi", "Xiaomi", "Model-X", "device-x", "Model-X", 36, "16", "OS3", "Build-X", "a".repeat(64)),
+                )
+            },
+            diagnosticsProvider = { start, end -> LabSessionDiagnosticsSlice("{\"records\":[]}", emptyList()) },
+        )
+        engine.start()
+        now += 500
+        val completed = engine.stop("USER_STOP") as LabSessionCaptureState.COMPLETED
+        val output = Files.createTempFile("compatibility-session", ".zip").toFile()
+        try {
+            val required = completed.draft.entries.filterNot { it.optional }.map { it.path }.toSet()
+            LabBundlePackager().writeZip(completed.draft, required, output)
+            val validation = ProcessBuilder("python3", "tools/validate_lab_bundle.py", output.absolutePath)
+                .directory(findRepositoryRoot()).redirectErrorStream(true).start()
+            val message = validation.inputStream.bufferedReader().readText()
+            assertEquals(message, 0, validation.waitFor())
+            ZipFile(output).use { zip ->
+                val before = zip.getInputStream(zip.getEntry("snapshots/before_state.json")).bufferedReader().readText()
+                val after = zip.getInputStream(zip.getEntry("snapshots/after_state.json")).bufferedReader().readText()
+                val archiveText = before + after
+                assertTrue(archiveText.contains("virtual_start_failed"))
+                assertFalse(archiveText.contains("PRIVATE_EVENT_BODY"))
+                assertFalse(archiveText.contains("PRIVATE_UNKNOWN_BODY"))
+                assertFalse(archiveText.contains("com.private.launcher/.HomeActivity"))
+                val beforeCompatibility = JSONObject(before).getJSONObject("compatibilityDiagnostics")
+                val afterCompatibility = JSONObject(after).getJSONObject("compatibilityDiagnostics")
+                assertEquals(2, beforeCompatibility.getJSONObject("display").getInt("selectedId"))
+                assertEquals(beforeCompatibility.getJSONObject("display").toString(),
+                    afterCompatibility.getJSONObject("display").toString())
+                assertEquals(976, beforeCompatibility.getJSONObject("display").getJSONArray("displays")
+                    .getJSONObject(1).getInt("width"))
+                assertEquals(1, beforeCompatibility.getJSONArray("events").length())
+                assertEquals(false, beforeCompatibility.getJSONObject("virtualCast").getBoolean("outputAvailable"))
+                assertEquals(true, beforeCompatibility.getJSONObject("virtualCast").getBoolean("resourcesStopped"))
+                assertEquals(true, afterCompatibility.getJSONObject("virtualCast").getBoolean("outputAvailable"))
+                assertEquals(false, afterCompatibility.getJSONObject("virtualCast").getBoolean("resourcesStopped"))
+                assertEquals(false, beforeCompatibility.getJSONObject("inputProxy").getBoolean("outputAvailable"))
+                assertEquals(true, afterCompatibility.getJSONObject("inputProxy").getBoolean("outputAvailable"))
+            }
+        } finally {
+            output.delete()
+        }
     }
 
     @Test

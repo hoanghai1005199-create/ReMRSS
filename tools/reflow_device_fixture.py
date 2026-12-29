@@ -15,6 +15,23 @@ from lab_bundle.validator import validate_bundle  # noqa: E402
 _TIMESTAMP = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b")
 _PATH = re.compile(r"(?<![\w.])/(?:[^/\s\"']+/)+[^/\s\"']*")
 _FORBIDDEN_FIELD = re.compile(r'(?i)"(?:fingerprintHash|serial(?:Number)?|imei|meid|macAddress|timestamp|startedAtUtc|endedAtUtc|logcat)"\s*:')
+_ALLOWED_DISPLAY_FLAGS = {
+    "FLAG_DEFAULT", "FLAG_SECURE", "FLAG_PRESENTATION", "FLAG_PRIVATE", "FLAG_TRUSTED",
+    "FLAG_OWN_CONTENT_ONLY", "FLAG_AUTO_MIRROR", "FLAG_CAN_SHOW_WITH_INSECURE_KEYGUARD",
+    "FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS", "FLAG_SUPPORTS_PROTECTED_BUFFERS",
+    "FLAG_DESTROY_CONTENT_ON_REMOVAL",
+}
+_DISPLAY_TYPES = {"UNKNOWN", "INTERNAL", "EXTERNAL", "VIRTUAL", "BUILT_IN", "HDMI", "WIFI", "OVERLAY"}
+
+
+def _display_type(value):
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 7:
+        return value
+    if isinstance(value, str):
+        normalized = value.upper().replace("BUILT-IN", "BUILT_IN")
+        if normalized in _DISPLAY_TYPES:
+            return normalized
+    return "UNKNOWN"
 
 
 def _json(archive, names):
@@ -67,14 +84,35 @@ def _json_object(value):
     return {}
 
 
+def _quoted_display_name_and_structure(block):
+    marker = re.search(r"(?:DisplayInfo|DisplayDeviceInfo)\s*\{\s*", block)
+    if not marker:
+        return None, block
+    start = marker.end()
+    if start >= len(block) or block[start] not in ("\"", "'"):
+        return None, block
+    quote = block[start]
+    escaped = False
+    for end in range(start + 1, len(block)):
+        character = block[end]
+        if escaped:
+            escaped = False
+        elif character == "\\":
+            escaped = True
+        elif character == quote:
+            name = block[start + 1:end]
+            return name, block[:start] + " " + block[end + 1:]
+    return None, block[:start]
+
+
 def _display_lines(text):
     displays = []
-    compact = re.compile(r"Display\s+(\d+):.*?type=(\w+).*?name=([^,]+),\s*(\d+)\s*x\s*(\d+),\s*density\s*(\d+)", re.I)
+    compact = re.compile(r"Display\s+(\d+):(?!\s*(?:DisplayInfo|DisplayDeviceInfo)\b).*?type=(\w+).*?name=([^,]+),\s*(\d+)\s*x\s*(\d+),\s*density\s*(\d+)", re.I)
     for match in compact.finditer(text):
-        kind = match.group(2).upper()
+        kind = _display_type(match.group(2))
         displays.append({"displayId": int(match.group(1)), "width": int(match.group(4)),
                          "height": int(match.group(5)), "densityDpi": int(match.group(6)),
-                         "type": kind, "flags": [], "isInternal": kind == "INTERNAL",
+                         "type": kind, "flags": [], "isInternal": kind in (1, "INTERNAL", "BUILT_IN"),
                          "name": _safe_name(match.group(3))})
     if displays:
         return displays
@@ -83,36 +121,40 @@ def _display_lines(text):
     # DisplayDeviceInfo name and base logical dimensions instead of retaining raw text.
     blocks = re.split(r"(?m)(?=^\s*Display\s+\d+\s*[:{])", text)
     for block in blocks:
-        display_id = re.search(r"(?m)^\s*Display\s+(\d+)\b", block)
-        dimensions = re.search(r"(\d+)\s*x\s*(\d+)", block)
-        density = re.search(r"(?:density|logicalDensityDpi)[= :]+(\d+)", block, re.I)
-        name = re.search(r"DisplayDeviceInfo\{[\"']?([^,\"']+)", block)
-        if not name:
-            name = re.search(r"DisplayInfo\{\s*[\"']?([^,\"']+)", block)
-        if not name:
-            name = re.search(r"name[=: ]+[\"']?([^,\n\"']+)", block, re.I)
-        type_match = re.search(r"type[=: ]+(INTERNAL|EXTERNAL|VIRTUAL|BUILT_IN|BUILT-IN)", block, re.I)
+        display_name, structure = _quoted_display_name_and_structure(block)
+        display_id = re.search(r"(?m)^\s*Display\s+(\d+)\b", structure)
+        real_dimensions = re.search(r"\breal[=: ]+(\d+)\s*x\s*(\d+)", structure, re.I)
+        dimensions = real_dimensions
+        if dimensions is None and not re.search(r"\breal\b", structure, re.I):
+            dimensions = re.search(r"(\d+)\s*x\s*(\d+)", structure)
+        density = re.search(r"(?:density|logicalDensityDpi)[= :]+(\d+)", structure, re.I)
+        if display_name is None:
+            name = re.search(r"name[=: ]+[\"']?([^,\n\"']+)", structure, re.I)
+            display_name = name.group(1) if name else ""
+        type_match = re.search(r"type[=: ]+(INTERNAL|EXTERNAL|VIRTUAL|BUILT_IN|BUILT-IN)", structure, re.I)
         if not (display_id and dimensions):
             continue
-        kind = type_match.group(1).upper().replace("BUILT-IN", "INTERNAL").replace("BUILT_IN", "INTERNAL") if type_match else "UNKNOWN"
+        kind = _display_type(type_match.group(1)) if type_match else "UNKNOWN"
         displays.append({"displayId": int(display_id.group(1)), "width": int(dimensions.group(1)),
                          "height": int(dimensions.group(2)), "densityDpi": int(density.group(1)) if density else 0,
-                         "type": kind, "flags": [], "isInternal": kind in ("INTERNAL", "BUILT_IN", "BUILT-IN"),
-                         "name": _safe_name(name.group(1) if name else "")})
+                         "type": kind, "flags": [], "isInternal": kind in (1, "INTERNAL", "BUILT_IN"),
+                         "name": _safe_name(display_name)})
     return displays
 
 
 def _associated_display(input_text, device_name):
     if not device_name:
         return None
+    associated_ids = set()
     blocks = re.split(r"(?m)(?=^\s*Device\s+\d+:)", input_text)
     for block in blocks:
         header = re.search(r"(?m)^\s*Device\s+\d+:\s*(.+)$", block)
         if not header or _safe_name(header.group(1)) != device_name:
             continue
         viewport = re.search(r"Viewport\s+\w+:\s*displayId=(\d+)", block)
-        return int(viewport.group(1)) if viewport else None
-    return None
+        if viewport:
+            associated_ids.add(int(viewport.group(1)))
+    return next(iter(associated_ids)) if len(associated_ids) == 1 else None
 
 
 def _safe_name(value):
@@ -164,14 +206,30 @@ def _extract(archive_path):
         if not candidates:
             candidates = rear_state.get("displays", [])
         displays = []
+        raw_display_names = {}
         for item in candidates:
             if not isinstance(item, dict):
                 continue
-            displays.append({"displayId": _number(item, "displayId", "id"), "width": _number(item, "width", "logicalWidth"),
-                             "height": _number(item, "height", "logicalHeight"), "densityDpi": _number(item, "densityDpi", "density"),
-                             "type": item.get("type", "UNKNOWN"), "flags": item.get("flags", []),
-                             "isInternal": bool(item.get("isInternal", item.get("type") in (1, "INTERNAL"))),
-                             "name": _safe_name(str(item.get("name", "")))})
+            display_id = next((item[key] for key in ("displayId", "id")
+                               if isinstance(item.get(key), int) and not isinstance(item.get(key), bool)
+                               and item[key] >= 0), None)
+            if display_id is None:
+                continue
+            raw_name = str(item.get("name", ""))
+            raw_display_names[display_id] = raw_name
+            display_type = _display_type(item.get("type", "UNKNOWN"))
+            raw_flags = item.get("flags", [])
+            flags = sorted({flag for flag in raw_flags
+                            if isinstance(flag, str) and flag in _ALLOWED_DISPLAY_FLAGS}) if isinstance(raw_flags, list) else []
+            displays.append({
+                "displayId": display_id,
+                "width": max(0, _number(item, "width", "logicalWidth")),
+                "height": max(0, _number(item, "height", "logicalHeight")),
+                "densityDpi": max(0, _number(item, "densityDpi", "density")),
+                "type": display_type,
+                "flags": flags,
+                "isInternal": item.get("isInternal") is True or display_type in (1, "INTERNAL", "BUILT_IN"),
+            })
         display_text = _text(archive, [
             "snapshots/dumpsys_after_display.txt", "snapshots/after-display.txt",
             "snapshots/after_display.txt", "snapshots/dumpsys_before_display.txt",
@@ -180,6 +238,7 @@ def _extract(archive_path):
         ])
         if not displays:
             displays = _display_lines(display_text)
+            raw_display_names = {item["displayId"]: item["name"] for item in displays}
         geometry_obj = _json(archive, ["snapshots/camera_cutout_geometry.json"])
         if not geometry_obj:
             viewport_snapshot = _json_object(session_state.get("rearCastViewport"))
@@ -203,8 +262,6 @@ def _extract(archive_path):
                     width, height = item["width"], item["height"]
                     break
         bounds = geometry_obj.get("cutoutBounds", [])
-        if not isinstance(bounds, list) or len(bounds) != 4 or not all(isinstance(n, int) for n in bounds):
-            bounds = []
         safe_top = _optional_number(geometry_obj, "safeTopPx", "safeTop")
         safe_bottom = _optional_number(geometry_obj, "safeBottomPx", "safeBottom")
         if safe_top is None:
@@ -217,29 +274,62 @@ def _extract(archive_path):
                     "safeBottomPx": safe_bottom,
                     "cutoutBounds": bounds}
         getevent = _text(archive, ["snapshots/input_devices_getevent.txt", "snapshots/getevent_pl.txt", "snapshots/getevent.txt"])
+        input_text = _text(archive, [
+            "snapshots/dumpsys_after_input.txt", "snapshots/after-input.txt",
+            "snapshots/after_input.txt", "snapshots/dumpsys_before_input.txt",
+            "snapshots/before-input.txt", "snapshots/before_input.txt",
+            "snapshots/dumpsys_input.txt", "snapshots/probe-input.txt",
+        ])
         devices = []
+        display_ids = {item["displayId"] for item in displays}
         for index, block in enumerate(part for part in re.split(r"(?=add device \d+:)", getevent) if "add device " in part):
             name = re.search(r'name:\s*["\']?([^\n"\']+)', block)
             x = re.search(r"ABS_MT_POSITION_X.*?max\s+(\d+)", block)
             y = re.search(r"ABS_MT_POSITION_Y.*?max\s+(\d+)", block)
             device_name = _safe_name(name.group(1) if name else "")
-            input_text = _text(archive, [
-                "snapshots/dumpsys_after_input.txt", "snapshots/after-input.txt",
-                "snapshots/after_input.txt", "snapshots/dumpsys_before_input.txt",
-                "snapshots/before-input.txt", "snapshots/before_input.txt",
-                "snapshots/dumpsys_input.txt", "snapshots/probe-input.txt",
-            ])
-            devices.append({"eventPath": f"event#{index}", "name": device_name,
-                            "absXMax": int(x.group(1)) if x else 0, "absYMax": int(y.group(1)) if y else 0,
-                            "isTouchscreen": "INPUT_PROP_DIRECT" in block or "TOUCH" in block.upper(),
-                            "associatedDisplayId": _associated_display(input_text, device_name)})
-        launcher_text = _text(archive, ["snapshots/launcher_candidates.txt", "snapshots/package-state.txt"])
-        launchers = sorted(set(re.findall(r"\b[a-zA-Z][\w]*(?:\.[\w]+)+/[\w.$]+", launcher_text)))
-        launchers = [value for value in launchers if "/" in value and not value.startswith("/")]
+            is_touchscreen = (
+                "INPUT_PROP_DIRECT" in block
+                or (x is not None and y is not None)
+            )
+            associated_display_id = _associated_display(input_text, device_name)
+            if associated_display_id not in display_ids:
+                associated_display_id = None
+            devices.append({
+                "eventPath": f"event#{index}",
+                "name": f"Touch_{index + 1}" if is_touchscreen else f"Input_{index + 1}",
+                "absXMax": max(0, int(x.group(1)) if x else 0),
+                "absYMax": max(0, int(y.group(1)) if y else 0),
+                "isTouchscreen": is_touchscreen,
+                "associatedDisplayId": associated_display_id,
+            })
         rear_id = _number(rear, "rearDisplayId", "displayId") or _number(rear_state, "selectedId")
-        if not rear_id:
+        if rear_id <= 0 or rear_id not in display_ids:
             rear_id = next((item["displayId"] for item in displays if item["isInternal"] and
-                            re.search(r"rear|sub.?screen|背屏|副屏", item["name"], re.I)), 0)
+                            re.search(r"rear|sub.?screen|背屏|副屏", raw_display_names.get(item["displayId"], ""), re.I)), 0)
+        if rear_id not in display_ids:
+            rear_id = 0
+        for item in displays:
+            item["name"] = "Rear display" if item["displayId"] == rear_id and rear_id else f"Display {item['displayId']}"
+        geometry["widthPx"] = geometry["widthPx"] if isinstance(geometry["widthPx"], int) and not isinstance(geometry["widthPx"], bool) and geometry["widthPx"] > 0 else 0
+        geometry["heightPx"] = geometry["heightPx"] if isinstance(geometry["heightPx"], int) and not isinstance(geometry["heightPx"], bool) and geometry["heightPx"] > 0 else 0
+        for key in ("safeTopPx", "safeBottomPx"):
+            value = geometry[key]
+            geometry[key] = value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= geometry["heightPx"] else 0
+        bounds = geometry["cutoutBounds"]
+        valid_bounds = (
+            isinstance(bounds, list)
+            and len(bounds) == 4
+            and all(isinstance(value, int) and not isinstance(value, bool) for value in bounds)
+        )
+        if valid_bounds:
+            left, top, right, bottom = bounds
+            valid_bounds = (
+                0 <= left < right <= geometry["widthPx"]
+                and 0 <= top < bottom <= geometry["heightPx"]
+            )
+        if not valid_bounds:
+            geometry["cutoutBounds"] = []
+        launchers = []
         excerpts = {"displayCount": len(displays), "inputDeviceCount": len(devices),
                     "rearDisplayId": rear_id or None}
         return {"fixtureSchemaVersion": 1, "sourceTier": tier, "deviceProfile": profile,

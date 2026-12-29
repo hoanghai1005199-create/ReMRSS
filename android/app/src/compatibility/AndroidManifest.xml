@@ -2,6 +2,8 @@
     xmlns:tools="http://schemas.android.com/tools">
     <application
         android:icon="@mipmap/ic_launcher_compat"
+        android:fullBackupContent="@xml/lab_bundle_backup_rules"
+        android:dataExtractionRules="@xml/lab_bundle_data_extraction_rules"
         tools:replace="android:icon">
         <provider
             android:name="androidx.core.content.FileProvider"

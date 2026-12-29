@@ -21,6 +21,16 @@ from .redaction import REDACTION_RULE_NAMES, redact_text, scan_sensitive_text
 
 
 _SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
+_ANDROID_PATH_ROOT = r"(?:dev|data|system|vendor|proc|sys|storage|sdcard|apex)"
+_HOST_ABSOLUTE_PATH = re.compile(
+    r"(?i)(?:"
+    r"(?<![\w])(?:[a-z]:[\\/])[^\s\"'<>|]+|"
+    r"(?<![\w/])\\\\[^\\/\s]+[\\/][^\\/\s]+(?:[\\/][^\s\"'<>|]*)?|"
+    rf"(?<![\w:/])/(?!{_ANDROID_PATH_ROOT}(?:/|$))[^\s\"'<>|]+|"
+    rf"file:///(?!{_ANDROID_PATH_ROOT}(?:/|$))[^\s\"'<>|]+|"
+    rf"(?i:\b[\w.-]+\s*:\s*/)(?!/)(?!{_ANDROID_PATH_ROOT}(?:/|$))[^\s\"'<>|]+"
+    r")"
+)
 _TOP_LEVEL = {
     "schemaVersion", "captureSource", "captureMode", "timeWindow", "app", "device",
     "releaseIsolation", "activeOverrides", "files", "redaction", "truncation",
@@ -209,7 +219,7 @@ def _validate_manifest(manifest):
 def _safe_archive_path(path):
     if not isinstance(path, str):
         return False
-    if "\\" in path or path.startswith("/"):
+    if "\\" in path or path.startswith("/") or re.match(r"(?i)^[a-z]:", path):
         return False
     parsed = PurePosixPath(path)
     if any(part in ("", ".", "..") for part in path.split("/")):
@@ -224,6 +234,18 @@ def _validate_archive_path_category(path, category):
     directory = path.split("/", 1)[0]
     expected = ARCHIVE_DIRECTORIES.get(directory)
     return expected == category
+
+
+def _json_string_values(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, nested in value.items():
+            yield from _json_string_values(key)
+            yield from _json_string_values(nested)
+    elif isinstance(value, list):
+        for nested in value:
+            yield from _json_string_values(nested)
 
 
 def validate_bundle(bundle_path):
@@ -244,6 +266,10 @@ def validate_bundle(bundle_path):
                 return [f"manifest.json is not valid UTF-8 JSON: {error}"]
             manifest_errors, declared_files = _validate_manifest(manifest)
             errors.extend(manifest_errors)
+            if not isinstance(manifest, dict):
+                return errors
+            if any(_HOST_ABSOLUTE_PATH.search(value) for value in _json_string_values(manifest)):
+                errors.append("manifest.json contains a host absolute path")
             manifest_for_privacy_scan = dict(manifest)
             redaction_metadata = manifest_for_privacy_scan.get("redaction")
             if isinstance(redaction_metadata, dict):
@@ -259,9 +285,15 @@ def validate_bundle(bundle_path):
             actual_files = set(file_names)
             declared_paths = set(declared_files)
             for path in sorted(actual_files - declared_paths):
-                errors.append(f"undeclared file in archive: {path}")
+                if _HOST_ABSOLUTE_PATH.search(path):
+                    errors.append("archive contains an undeclared host absolute path")
+                else:
+                    errors.append(f"undeclared file in archive: {path}")
             for path in sorted(declared_paths - actual_files):
-                errors.append(f"declared file is missing from archive: {path}")
+                if _HOST_ABSOLUTE_PATH.search(path):
+                    errors.append("manifest declares a missing host absolute path")
+                else:
+                    errors.append(f"declared file is missing from archive: {path}")
 
             for path in sorted(actual_files & declared_paths):
                 metadata = declared_files[path]
@@ -286,9 +318,14 @@ def validate_bundle(bundle_path):
                         continue
                     if is_json:
                         try:
-                            json.loads(text)
+                            parsed_json = json.loads(text)
                         except json.JSONDecodeError as error:
                             errors.append(f"{path}: JSON is not valid: {error}")
+                        else:
+                            if any(_HOST_ABSOLUTE_PATH.search(value) for value in _json_string_values(parsed_json)):
+                                errors.append("archive JSON contains a host absolute path")
+                    elif _HOST_ABSOLUTE_PATH.search(text):
+                        errors.append("archive text contains a host absolute path")
                     for finding in scan_sensitive_text(text):
                         errors.append(f"{path}: {finding}")
                 elif data and b"\x00" not in data:
@@ -296,6 +333,8 @@ def validate_bundle(bundle_path):
                         text = data.decode("utf-8")
                     except UnicodeDecodeError:
                         continue
+                    if _HOST_ABSOLUTE_PATH.search(text):
+                        errors.append("archive text contains a host absolute path")
                     for finding in scan_sensitive_text(text):
                         errors.append(f"{path}: {finding}")
 
@@ -303,9 +342,9 @@ def validate_bundle(bundle_path):
                 if entry.is_dir():
                     directory = entry.filename.rstrip("/")
                     if not _safe_archive_path(directory + "/placeholder"):
-                        errors.append(f"unpermitted archive directory: {entry.filename}")
+                        errors.append("unpermitted archive directory")
                 elif entry.filename != "manifest.json" and not _safe_archive_path(entry.filename):
-                    errors.append(f"unpermitted archive path: {entry.filename}")
+                    errors.append("unpermitted archive path")
     except (OSError, zipfile.BadZipFile, ValueError) as error:
         errors.append(f"cannot read bundle ZIP: {error}")
     return errors
@@ -322,7 +361,7 @@ def build_bundle(output_path, manifest, files):
     redacted_counts = {}
     for path, value in files.items():
         if not _safe_archive_path(path):
-            raise ValueError(f"unsafe or unsupported archive path: {path}")
+            raise ValueError("unsafe or unsupported archive path")
         if isinstance(value, str):
             data = value.encode("utf-8")
         elif isinstance(value, (bytes, bytearray, memoryview)):

@@ -1,12 +1,12 @@
 <resources>
     <string name="app_name_compatibility">映桥 联调版</string>
     <string name="lab_disclaimer_title">仅用于定向兼容联调</string>
-    <string name="lab_disclaimer_body">此版本由维护者本地构建，仅供指定兼容性测试。数据仅保存在本机，不会自动上传。请勿作为日常正式版使用。</string>
+    <string name="lab_disclaimer_body">此本地版本仅供定向兼容性测试。采样 ZIP 只保存在本机，不纳入 Android 备份，也不会自动上传。取消系统分享后，ZIP 仍留在最近记录，可在那里删除。</string>
     <string name="lab_updates_disabled_summary">联调版已禁用正式版更新</string>
     <string name="lab_probe_action">开始机型测绘</string>
     <string name="lab_probe_running">正在采集兼容性信息…</string>
     <string name="lab_probe_preview_title">检查采样包</string>
-    <string name="lab_probe_preview_privacy">分享前请检查每个文件和脱敏文本。数据不会自动上传。</string>
+    <string name="lab_probe_preview_privacy">展开文件可检查导出内容。可选截图默认关闭，可在这里复看。取消系统分享后，ZIP 仍留在最近记录，可在那里删除。</string>
     <string name="lab_bundle_share">系统分享</string>
     <string name="lab_bundle_save_downloads">另存到下载目录</string>
     <string name="lab_bundle_download_path">已保存到 Download/ReMRSS-Lab/%1$s</string>
@@ -17,4 +17,5 @@
     <string name="lab_bundle_optional_attachment">可选附件（默认不选）</string>
     <string name="lab_bundle_known_gaps">未能获取的信息</string>
     <string name="lab_bundle_open_issue">复制摘要并打开 GitHub</string>
+    <string name="lab_bundle_image_preview_unavailable">无法预览这张图片。分享前请在原设备确认截图内容。</string>
 </resources>

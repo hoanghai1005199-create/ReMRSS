@@ -46,6 +46,7 @@ android {
         manifestPlaceholders["appLabel"] = "@string/app_name"
         manifestPlaceholders["mrssScheme"] = "mrss"
         manifestPlaceholders["recordTileLabel"] = "@string/tile_record_label"
+        manifestPlaceholders["labBundleProviderEnabled"] = "false"
         buildConfigField("String", "URI_SCHEME", "\"mrss\"")
         buildConfigField("boolean", "LAB_DIAGNOSTICS", "false")
         buildConfigField("String", "SOURCE_TAG", "\"v${versionName}\"")
@@ -108,6 +109,7 @@ android {
                 else -> "@string/app_name_debug"
             }
             manifestPlaceholders["mrssScheme"] = debugScheme
+            manifestPlaceholders["labBundleProviderEnabled"] = labDiagnosticsForDebug.get().toString()
             manifestPlaceholders["uxPhoneValidation"] = uxPhoneValidation.toString()
             if (uxPhoneValidation) {
                 manifestPlaceholders["recordTileLabel"] = "背屏录屏 · UX 验收"
@@ -137,6 +139,7 @@ android {
             versionNameSuffix = "-compat.3"
             manifestPlaceholders["appLabel"] = "@string/app_name_compatibility"
             manifestPlaceholders["mrssScheme"] = "mrss-compat"
+            manifestPlaceholders["labBundleProviderEnabled"] = "true"
             buildConfigField("String", "URI_SCHEME", "\"mrss-compat\"")
             buildConfigField("boolean", "LAB_DIAGNOSTICS", "true")
             buildConfigField("boolean", "INPUT_PROXY_PROTOTYPE", "true")
@@ -148,6 +151,8 @@ android {
         // Let the debug LAB_DIAGNOSTICS opt-in run the same resource-backed behavior as compatibility.
         sourceSets.getByName("debug").res.srcDir("src/compatibility/res")
     }
+    sourceSets.getByName("debug").res.srcDir("src/lab/res")
+    sourceSets.getByName("compatibility").res.srcDir("src/lab/res")
 
 }
 

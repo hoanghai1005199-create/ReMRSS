@@ -4,7 +4,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 
-/** Selects only timestamped ReMRSS or rear-display system logcat rows in one capture window. */
+/** Retains only timestamps and typed source/severity markers, never log message bodies. */
 class LabSessionLogcatFilter {
     data class Result(
         val text: String,
@@ -14,20 +14,11 @@ class LabSessionLogcatFilter {
     )
 
     private data class ParsedLine(
-        val timestamp: String,
-        val pid: String,
-        val tid: String,
-        val process: String?,
+        val timestampMs: Long,
         val priority: Char,
         val tag: String,
-        val message: String,
     ) {
-        fun forRedaction(): String {
-            val appTag = APP_TAG_PREFIXES.any(tag::startsWith)
-            val redactorTag = if (tag in SYSTEM_TAGS || appTag) tag else "ReMRSS"
-            val originalTag = if (redactorTag == tag && process == null) "" else " [${process?.let { "$it/" }.orEmpty()}$tag]"
-            return "$priority/$redactorTag: $timestamp pid=$pid tid=$tid$originalTag $message"
-        }
+        fun summaryLine() = "$priority/$tag: timestampMs=$timestampMs"
     }
 
     private val epochLine = Regex("^(\\d{10}(?:\\.\\d{1,9})?)\\s+(\\d+)\\s+(\\d+)\\s+(?:(top\\.zainzh\\.rearscreen(?:\\.[A-Za-z0-9_]+)*)\\s+)?([VDIWEAF])\\s+([^:\\s]+):\\s?(.*)$")
@@ -47,30 +38,36 @@ class LabSessionLogcatFilter {
                 return@forEach
             }
             val match = epochMatch ?: checkNotNull(threadMatch)
-            val timestamp = match.groupValues[1]
-            val timestampMs = if (epochMatch != null) parseEpochTimestamp(timestamp)
-                else parseThreadtimeTimestamp(timestamp, startedAtMs)
+            val timestampMs = if (epochMatch != null) parseEpochTimestamp(match.groupValues[1])
+                else parseThreadtimeTimestamp(match.groupValues[1], startedAtMs)
             if (timestampMs !in startedAtMs..endedAtMs) {
                 outsideWindow++
                 return@forEach
             }
             val process = match.groupValues[4].ifEmpty { null }
             val priority = match.groupValues[5].single()
-            val tag = match.groupValues[6]
-            val appLog = process != null || APP_TAG_PREFIXES.any(tag::startsWith)
-            val systemLog = tag in SYSTEM_TAGS &&
-                (priority in "WEAF" || (priority in "ID" && isStateLine(match.groupValues[7])))
-            if (appLog || systemLog) {
-                selected += ParsedLine(timestamp, match.groupValues[2], match.groupValues[3], process,
-                    priority, tag, match.groupValues[7])
-            } else thirdParty++
+            val sourceTag = match.groupValues[6]
+            val message = match.groupValues[7]
+            val appTag = APP_TAG_PREFIXES.firstOrNull(sourceTag::startsWith)
+            val appLog = process != null || appTag != null
+            // AndroidRuntime is intentionally excluded: logcat rows do not identify which app crashed.
+            val systemLog = sourceTag in SYSTEM_TAGS &&
+                (priority in "WEAF" || (priority in "ID" && isStateLine(message)))
+            val safeTag = when {
+                appLog -> appTag ?: "ReMRSS"
+                systemLog -> sourceTag
+                else -> null
+            }
+            if (safeTag == null) {
+                thirdParty++
+            } else {
+                selected += ParsedLine(timestampMs, priority, safeTag)
+            }
         }
-        // Normalize to the slash-delimited form understood by LabRedactor and the shared bundle validator.
-        val normalized = selected.joinToString(separator = "\n", postfix = if (selected.isEmpty()) "" else "\n") {
-            it.forRedaction()
+        val summary = selected.joinToString(separator = "\n", postfix = if (selected.isEmpty()) "" else "\n") {
+            it.summaryLine()
         }
-        val redacted = LabRedactor.redact(normalized)
-        return Result(redacted.text, thirdParty, outsideWindow, redacted.countsByRule)
+        return Result(summary, thirdParty, outsideWindow, emptyMap())
     }
 
     private fun isStateLine(message: String): Boolean = STATE_WORDS.any { message.contains(it, ignoreCase = true) }
@@ -103,11 +100,17 @@ class LabSessionLogcatFilter {
             "ReMRSS", "MRSS", "RearScreen", "TaskService", "VirtualRear", "AiRearWallpaper", "RearCompatibility"
         )
         private val SYSTEM_TAGS = setOf(
-            "DisplayManager", "WindowManager", "ActivityTaskManager", "InputDispatcher", "AndroidRuntime", "Shizuku"
+            "DisplayManager", "WindowManager", "ActivityTaskManager", "InputDispatcher", "Shizuku"
         )
+        private val EXPORTED_TAGS = APP_TAG_PREFIXES + SYSTEM_TAGS
+        private val SAFE_SUMMARY_LINE = Regex("^[VDIWEAF]/([^:]+): timestampMs=\\d+$")
         private val STATE_WORDS = listOf(
             "state", "display", "window", "activity", "input", "device", "rear", "focus", "mode", "rotation",
             "connected", "disconnected", "created", "removed", "changed", "enable", "disable"
         )
+
+        internal fun hasSafeSummaryLines(text: String): Boolean = text.lineSequence()
+            .filter(String::isNotBlank)
+            .all { line -> SAFE_SUMMARY_LINE.matchEntire(line)?.groupValues?.get(1) in EXPORTED_TAGS }
     }
 }

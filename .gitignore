@@ -26,6 +26,8 @@ migrate_working_dir/
 # Build outputs
 /build/
 /android/build/
+/android/.kotlin/
+/android/app/build/
 /dist/
 /sdk/mod/dist/
 /tools/device-guard-fixture/.gradle/

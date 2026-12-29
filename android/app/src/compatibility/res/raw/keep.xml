@@ -1,2 +1,2 @@
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@string/app_name_compatibility,@string/lab_disclaimer_title,@string/lab_disclaimer_body,@string/lab_updates_disabled_summary" />
+    tools:keep="@string/app_name_compatibility,@string/lab_disclaimer_title,@string/lab_disclaimer_body,@string/lab_updates_disabled_summary,@string/lab_probe_preview_privacy,@string/lab_bundle_image_preview_unavailable" />

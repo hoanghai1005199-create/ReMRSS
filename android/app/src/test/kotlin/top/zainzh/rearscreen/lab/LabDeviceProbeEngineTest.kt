@@ -6,9 +6,86 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import org.json.JSONObject
 import java.util.zip.ZipFile
 
 class LabDeviceProbeEngineTest {
+    @Test fun dumpsysFallbackUsesDisplayInfoGeometryAndIgnoresAspectRatioInDisplayName() {
+        val projected = LabDeviceSnapshotProjection.project(
+            compatibilityRaw = "{}",
+            rearStateRaw = "{}",
+            viewportRaw = null,
+            displayDump = """Display 2: ... mBaseDisplayInfo=DisplayInfo{"Rear 16 x 9, displayId 9, type EXTERNAL, density 120", displayId 2, displayGroupId 0, real 976 x 596, largest app 1000 x 1000, modes [{id=1, width=976, height=596}], type INTERNAL, uniqueId "local:private", app 976 x 596, density 450 (1.0 x 1.0) dpi}
+            """.trimIndent(),
+        )
+        val display = JSONObject(projected.compatibilityJson).getJSONArray("displays").getJSONObject(0)
+        assertEquals(2, display.getInt("displayId"))
+        assertEquals(976, display.getInt("width"))
+        assertEquals(596, display.getInt("height"))
+        assertEquals(450, display.getInt("densityDpi"))
+        assertEquals("INTERNAL", display.getString("type"))
+        assertFalse(projected.compatibilityJson.contains("Rear 16 x 9"))
+
+        val baseAndBrokenOverride = LabDeviceSnapshotProjection.project(
+            compatibilityRaw = "{}",
+            rearStateRaw = "{}",
+            viewportRaw = null,
+            displayDump = """Display 2:
+                mBaseDisplayInfo=DisplayInfo{"Rear 16 x 9", displayId 2, real 976 x 596, type INTERNAL, density 450}
+                mOverrideDisplayInfo=DisplayInfo{"unclosed override, displayId 2, real 1200 x 2000, type EXTERNAL, density 120}
+            """.trimIndent(),
+        )
+        val retainedDisplay = JSONObject(baseAndBrokenOverride.compatibilityJson)
+            .getJSONArray("displays").getJSONObject(0)
+        assertEquals(1, JSONObject(baseAndBrokenOverride.compatibilityJson).getJSONArray("displays").length())
+        assertEquals(976, retainedDisplay.getInt("width"))
+        assertEquals(450, retainedDisplay.getInt("densityDpi"))
+
+        val escapedName = LabDeviceSnapshotProjection.project(
+            compatibilityRaw = "{}",
+            rearStateRaw = "{}",
+            viewportRaw = null,
+            displayDump = """Display 2: mBaseDisplayInfo=DisplayInfo{"Rear \"panel\" 16 x 9, type EXTERNAL, density 120", displayId 2, type INTERNAL, real 976 x 596, density 450}""",
+        )
+        assertEquals(976, JSONObject(escapedName.compatibilityJson).getJSONArray("displays")
+            .getJSONObject(0).getInt("width"))
+
+        val unescapedQuoteInName = LabDeviceSnapshotProjection.project(
+            compatibilityRaw = "{}",
+            rearStateRaw = "{}",
+            viewportRaw = null,
+            displayDump = """Display 2: mBaseDisplayInfo=DisplayInfo{"Rear "panel", type EXTERNAL, density 120", displayId 2, real 976 x 596, type INTERNAL, density 450}""",
+        )
+        val actualFields = JSONObject(unescapedQuoteInName.compatibilityJson).getJSONArray("displays").getJSONObject(0)
+        assertEquals(976, actualFields.getInt("width"))
+        assertEquals(450, actualFields.getInt("densityDpi"))
+        assertEquals("INTERNAL", actualFields.getString("type"))
+
+        val nameOnly = LabDeviceSnapshotProjection.project(
+            compatibilityRaw = "{}",
+            rearStateRaw = "{}",
+            viewportRaw = null,
+            displayDump = "Display 2: name=Rear 16 x 9",
+        )
+        assertEquals(0, JSONObject(nameOnly.compatibilityJson).getJSONArray("displays").length())
+
+        val unstructuredFields = LabDeviceSnapshotProjection.project(
+            compatibilityRaw = "{}",
+            rearStateRaw = "{}",
+            viewportRaw = null,
+            displayDump = "Display 2: name=Rear 1920 x 1080, type EXTERNAL, density 120",
+        )
+        assertEquals(0, JSONObject(unstructuredFields.compatibilityJson).getJSONArray("displays").length())
+
+        val unclosedName = LabDeviceSnapshotProjection.project(
+            compatibilityRaw = "{}",
+            rearStateRaw = "{}",
+            viewportRaw = null,
+            displayDump = "Display 2: mBaseDisplayInfo=DisplayInfo{\"Rear 16 x 9, type EXTERNAL, real 976 x 596, density 450}",
+        )
+        assertEquals(0, JSONObject(unclosedName.compatibilityJson).getJSONArray("displays").length())
+    }
+
     @Test fun capturesAndRedactsMeasurementsThenProducesPythonV1Bundle() {
         val bridge = FakeBridge(connected = true)
         var now = 1_800_000_000_000L
@@ -21,19 +98,17 @@ class LabDeviceProbeEngineTest {
         val draft = engine.capture()
         val allText = draft.entries.joinToString("\n") { it.content.toString(Charsets.UTF_8) }
         assertEquals(8, draft.entries.count { it.path.startsWith("snapshots/") })
-        assertFalse(allText.contains("private message"))
-        assertFalse(allText.contains("clipboard secret"))
-        assertFalse(allText.contains("490154203237518"))
-        assertFalse(allText.contains("02:11:22:33:44:55"))
-        assertFalse(allText, allText.contains("SERIAL-SECRET"))
-        assertFalse(allText.contains("volunteer@example.com"))
-        assertFalse(allText.contains("bearer-token-secret"))
-        assertFalse(allText.contains("third party purchase"))
-        assertEquals("dumpsys display", bridge.commands.first())
-        assertEquals("getevent -pl", bridge.commands[3])
+        listOf(
+            "PRIVATE_DISPLAY_NAME", "PRIVATE_UNIQUE_DISPLAY", "com.private.launcher/.HomeActivity",
+            "com.thirdparty.app/.PrivateActivity", "private message", "clipboard secret", "RAW_DUMPSYS_SECRET",
+            "/dev/input/event77", "Xiaomi_Private_Touch_Name", "private window owner",
+        ).forEach { assertFalse("Unexpected source value: $it", allText.contains(it)) }
+        assertEquals(listOf("dumpsys input", "getevent -pl"), bridge.commands)
 
         val output = Files.createTempFile("lab-device-probe", ".zip").toFile()
-        LabBundlePackager().writeZip(draft, draft.entries.map { it.path }.toSet(), output)
+        val packager = LabBundlePackager()
+        val preview = packager.preview(draft)
+        packager.writeZip(draft, draft.entries.map { it.path }.toSet(), output)
         val repo = findRepositoryRoot()
         val validation = ProcessBuilder("python3", "tools/validate_lab_bundle.py", output.absolutePath)
             .directory(repo).redirectErrorStream(true).start()
@@ -41,8 +116,30 @@ class LabDeviceProbeEngineTest {
         assertEquals(message, 0, validation.waitFor())
         ZipFile(output).use { zip ->
             val manifest = zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().readText()
-            assertTrue(manifest.contains("\"captureMode\": \"DEVICE_PROBE\""))
-            assertTrue(manifest.contains("\"activeOverrides\""))
+            val manifestJson = JSONObject(manifest)
+            assertEquals("DEVICE_PROBE", manifestJson.getString("captureMode"))
+            assertTrue(manifestJson.has("activeOverrides"))
+            val compatibility = JSONObject(zip.getInputStream(zip.getEntry("snapshots/compatibility_raw.json")).bufferedReader().readText())
+            assertEquals(0, compatibility.getJSONArray("launchers").length())
+            val wifi = (0 until compatibility.getJSONArray("displays").length())
+                .map { compatibility.getJSONArray("displays").getJSONObject(it) }
+                .single { it.getInt("displayId") == 3 }
+            assertEquals(3, wifi.getInt("type"))
+            val viewport = JSONObject(zip.getInputStream(zip.getEntry("snapshots/camera_cutout_geometry.json")).bufferedReader().readText())
+                .getJSONObject("rearCastViewport")
+            assertEquals(976, viewport.getInt("physicalWidth"))
+            assertEquals(596, viewport.getInt("physicalHeight"))
+            assertEquals(28, viewport.getInt("top"))
+            val input = zip.getInputStream(zip.getEntry("snapshots/dumpsys_input.txt")).bufferedReader().readText()
+            val devices = zip.getInputStream(zip.getEntry("snapshots/input_devices_getevent.txt")).bufferedReader().readText()
+            assertTrue(input.contains("Device 0: Touch device 0\n  Viewport INTERNAL: displayId=2"))
+            assertTrue(input.contains("Device 1: Touch device 1\n  Viewport INTERNAL: displayId=0"))
+            assertTrue(devices.contains("event0"))
+            assertTrue(devices.contains("ABS_MT_POSITION_X"))
+            preview.entries.filter { it.selected }.forEach { entry ->
+                val exported = zip.getInputStream(zip.getEntry(entry.path)).bufferedReader().readText()
+                assertEquals("Preview and ZIP must show the same filtered bytes for ${entry.path}", entry.textPreview, exported)
+            }
         }
         output.delete()
     }
@@ -83,18 +180,51 @@ class LabDeviceProbeEngineTest {
     ) : LabPrivilegedBridge {
         val commands = mutableListOf<String>()
         override fun isConnected() = connected
-        override fun getCompatibilityDiagnosticsRaw() = """{"android.text":"private message","ClipData":"clipboard secret","imei":"490154203237518","mac":"02:11:22:33:44:55","email":"volunteer@example.com","Authorization":"Bearer bearer-token-secret"}"""
-        override fun getRearDisplayStateRaw() = "rear display connected"
-        override fun getRearPhysicalDisplayId() = "physical-7"
-        override fun getRearCastViewportRaw() = "{\"width\": 800, \"height\": 1200}"
+        override fun getCompatibilityDiagnosticsRaw() = """{
+            "displays":[
+                {"displayId":0,"width":1200,"height":2608,"densityDpi":480,"type":1,"isInternal":true,"name":"Main Panel"},
+                {"displayId":2,"width":976,"height":596,"densityDpi":450,"type":1,"isInternal":true,"name":"PRIVATE_DISPLAY_NAME","uniqueId":"PRIVATE_UNIQUE_DISPLAY"},
+                {"displayId":3,"width":1280,"height":720,"densityDpi":240,"type":3,"isInternal":false,"name":"WiFi target"}
+            ],
+            "launchers":["com.private.launcher/.HomeActivity"],
+            "thirdPartyComponents":["com.thirdparty.app/.PrivateActivity"],
+            "android.text":"private message","ClipData":"clipboard secret","note":"RAW_DUMPSYS_SECRET"
+        }"""
+        override fun getRearDisplayStateRaw() = """{
+            "selectedId":2,"width":976,"height":596,
+            "displays":[{"id":2,"width":976,"height":596,"density":450,"type":1,"isInternal":true,"name":"PRIVATE_DISPLAY_NAME","uniqueId":"PRIVATE_UNIQUE_DISPLAY"}],
+            "launcher":"com.private.launcher/.HomeActivity"
+        }"""
+        override fun getRearPhysicalDisplayId() = "PRIVATE_PHYSICAL_DISPLAY_ID"
+        override fun getRearCastViewportRaw() = """{
+            "physicalWidth":976,"physicalHeight":596,"rotation":0,"density":450,
+            "left":0,"top":28,"right":976,"bottom":596,"bufferWidth":976,"bufferHeight":568,
+            "displayName":"PRIVATE_DISPLAY_NAME","uniqueId":"PRIVATE_UNIQUE_DISPLAY"
+        }"""
         override fun runShellReadOnly(command: String): String? {
             commands += command
             if (command == emptyProbe) return "   "
             return when (command) {
-                "dumpsys display" -> "DisplayDeviceInfo{rear display} ro.serialno=SERIAL-SECRET mac=02:11:22:33:44:55\nI/com.other.shopping.App: third party purchase\n"
-                "dumpsys window displays" -> "rear window bounds 0,0-800,1200"
-                "dumpsys input" -> "input device: rear touchscreen"
-                "getevent -pl" -> "add device 1: rear touchscreen"
+                "dumpsys display" -> """Display 2: RAW_DUMPSYS_SECRET name=PRIVATE_DISPLAY_NAME 16 x 9
+                    mBaseDisplayInfo=DisplayInfo{"PRIVATE_DISPLAY_NAME 16 x 9", 2, 976 x 596, density 450}
+                """.trimIndent()
+                "dumpsys window displays" -> "private window owner"
+                "dumpsys input" -> """Device 5: Main Touch
+  Viewport INTERNAL: displayId=0
+Device 11: Xiaomi_Private_Touch_Name
+  Viewport INTERNAL: displayId=2
+"""
+                "getevent -pl" -> """add device 11: /dev/input/event77
+ name: "Xiaomi_Private_Touch_Name"
+ ABS_MT_POSITION_X min 0, max 119999
+ ABS_MT_POSITION_Y min 0, max 71999
+ INPUT_PROP_DIRECT
+add device 5: /dev/input/event9
+ name: "Main Touch"
+ ABS_MT_POSITION_X min 0, max 239999
+ ABS_MT_POSITION_Y min 0, max 71999
+ INPUT_PROP_DIRECT
+"""
                 else -> "com.example.launcher/.HomeActivity"
             }
         }

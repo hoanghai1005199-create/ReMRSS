@@ -134,6 +134,16 @@ class LabBundleValidatorTests(unittest.TestCase):
         manifest = self.sample_manifest("L2_LAB_APK", "CRASH_AND_PRIVILEGE")
         self.assert_invalid(manifest, expected_fragment="does not support")
 
+    def test_non_object_manifest_returns_schema_error_without_crashing(self):
+        handle, archive_path = tempfile.mkstemp(suffix=".zip")
+        os.close(handle)
+        self.addCleanup(lambda: Path(archive_path).unlink(missing_ok=True))
+        with zipfile.ZipFile(archive_path, "w") as archive:
+            archive.writestr("manifest.json", "[]")
+
+        errors = validate_bundle(archive_path)
+        self.assertTrue(any("manifest must be an object" in error for error in errors), errors)
+
     def test_archive_inventory_hash_size_and_paths_are_checked(self):
         archive = self.make_bundle()
         with zipfile.ZipFile(archive, "a") as bundle:
@@ -169,6 +179,78 @@ class LabBundleValidatorTests(unittest.TestCase):
         manifest["device"]["model"] = "123456789012345"
         errors = validate_bundle(self.make_bundle(manifest))
         self.assertTrue(any("manifest.json" in error and "imei_meid" in error for error in errors), errors)
+
+    def test_host_absolute_paths_are_rejected_without_echoing_them(self):
+        samples = [
+            "/Users/private-person/work/repo/file.txt",
+            "/home/private-person/work/repo/file.txt",
+            "/private/var/folders/private-person/cache/file.txt",
+            "--- /opt/work/project/foo\n+++ /workspace/x",
+            "file:///Users/private-person/repo/file.txt",
+            "path:/Users/private-person/repo/file.txt",
+            "path:/opt/private-person/repo/file.txt",
+            "source:/Users/private-person/repo/file.txt",
+            "output:/Users/private-person/repo/file.txt",
+            r"C:\Users\private-person\repo\file.txt",
+            r"\\private-host\Users\private-person\file.txt",
+            "--- /Users/private-person/repo/file.txt\n+++ /Users/private-person/repo/file.txt",
+        ]
+        for value in samples:
+            with self.subTest(value=value):
+                errors = validate_bundle(self.make_bundle(files={"snapshots/diff.txt": value}))
+                self.assertTrue(any("host absolute path" in error for error in errors), errors)
+                self.assertNotIn("private-person", " ".join(errors))
+
+        escaped_json = self.make_bundle(files={
+            "diagnostics/sample.json": json.dumps({"path": "/Users/private-person/private-release"}).replace("/", r"\u002f")
+        })
+        errors = validate_bundle(escaped_json)
+        self.assertTrue(any("host absolute path" in error for error in errors), errors)
+        self.assertEqual(1, sum("host absolute path" in error for error in errors), errors)
+        self.assertNotIn("private-person", " ".join(errors))
+
+        manifest = self.sample_manifest()
+        manifest["knownGaps"] = [{
+            "probe": "display", "reason": "unavailable",
+            "detail": r"\\private-host\Users\private-person\file.txt",
+        }]
+        errors = validate_bundle(self.make_bundle(manifest))
+        self.assertTrue(any("host absolute path" in error for error in errors), errors)
+        self.assertNotIn("private-person", " ".join(errors))
+
+        manifest = self.sample_manifest()
+        manifest["redaction"]["appliedRules"] = [r"source:/Users/private-person/private-rule"]
+        manifest["redaction"]["redactedCounts"] = {r"\\private-host\Users\private-person\file.txt": 1}
+        errors = validate_bundle(self.make_bundle(manifest))
+        self.assertTrue(any("host absolute path" in error for error in errors), errors)
+        self.assertNotIn("private-person", " ".join(errors))
+
+        manifest = self.sample_manifest()
+        manifest["app"]["versionName"] = "/Users/private-person/private-release"
+        errors = validate_bundle(self.make_bundle(manifest))
+        self.assertTrue(any("host absolute path" in error for error in errors), errors)
+        self.assertNotIn("private-person", " ".join(errors))
+
+        manifest = self.sample_manifest()
+        manifest["app"]["versionName"] = r"C:\Users\private-person\private-release"
+        errors = validate_bundle(self.make_bundle(manifest))
+        self.assertTrue(any("host absolute path" in error for error in errors), errors)
+        self.assertNotIn("private-person", " ".join(errors))
+
+        archive = self.make_bundle()
+        with zipfile.ZipFile(archive, "a") as bundle:
+            bundle.writestr("/opt/private-person/secret.txt", "payload")
+        errors = validate_bundle(archive)
+        self.assertTrue(errors)
+        self.assertNotIn("private-person", " ".join(errors))
+
+    def test_android_absolute_paths_and_relative_diff_headers_remain_valid(self):
+        files = {
+            "snapshots/input.txt": "Android /dev/input/event1, /data/local/tmp, /storage/emulated/0, and /sdcard/Download/file\n",
+            "snapshots/diff.txt": "--- a/snapshots/before.txt\n+++ b/snapshots/after.txt\nhttps://example.com/archive\noutput:https://example.com/file\nfile:///sdcard/Download/file\npath:/sdcard/Download/file\noutput:/data/local/tmp/file\n",
+            "diagnostics/android-path.json": json.dumps({"path": "/sdcard/Download/file", "output": "output:https://example.com/file"}),
+        }
+        self.assertEqual([], validate_bundle(self.make_bundle(files=files)))
 
     def test_sensitive_notification_clipboard_accounts_hardware_and_third_party_logs_are_blocked(self):
         cases = [

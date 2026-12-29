@@ -258,7 +258,7 @@ public final class TaskServiceManager {
         ITaskService service = peekConnectedService();
         if (service == null) return null;
         long epochSeconds = Math.max(0L, startedAtMs / 1000L);
-        String command = "logcat -d -v epoch -T " + epochSeconds + ".000";
+        String command = "logcat --pid=" + android.os.Process.myPid() + " -d -v epoch -T " + epochSeconds + ".000";
         try {
             String result = service.executeShellCommandWithResult(command);
             return isConnectedServiceCurrent(service) ? result : null;

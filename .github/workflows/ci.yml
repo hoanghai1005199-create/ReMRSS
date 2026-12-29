@@ -66,6 +66,7 @@ jobs:
           python3 tools/test_package_android_sdk.py
           python3 tools/test_package_mod_kit.py
           python3 tools/test_lab_bundle_validator.py
+          python3 tools/test_reflow_privacy_projection.py
           python3 tools/test_lab_build_stripping.py
           python3 tools/test_adb_collector.py
 
@@ -81,7 +82,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.0.12077973'
 
-      - name: Reflow real L2 and L3 device samples
+      - name: Reflow generated L2/L3 archives (fixture data)
         run: python3 tools/test_device_fixture_reflow.py
 
       - name: Run Android JVM unit tests and compile instrumentation tests
