@@ -77,12 +77,13 @@ public final class TaskServiceManager {
     }
 
     private PrivilegeBackend createBackend() {
+        if (mode == PrivilegeMode.ADB) return new AdbBackend(context);
         return mode == PrivilegeMode.ROOT ? new RootBackend(context) : new ShizukuBackend(context.getPackageName());
     }
 
     private PrivilegeMode preferredMode(Context context) {
         PrivilegeMode automatic = PrivilegeMode.read(context);
-        if (BuildConfig.LAB_DIAGNOSTICS) {
+        if (BuildConfig.LAB_DIAGNOSTICS && automatic != PrivilegeMode.ADB) {
             boolean shizukuAvailable = new ShizukuBackend(context.getPackageName()).availability() == PrivilegeBackend.State.READY;
             boolean rootAvailable = new RootBackend(context).availability() == PrivilegeBackend.State.READY;
             PrivilegeBackendChoice resolved = LabCompatibilityOverrides.resolvePrivilegeBackend(

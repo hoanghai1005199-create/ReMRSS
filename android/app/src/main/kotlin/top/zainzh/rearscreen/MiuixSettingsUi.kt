@@ -93,7 +93,7 @@ class MiuixSettingsUi(
         val action: String = "open_shizuku", val dpi: Int = 0, val rotation: Int = -1,
         val busy: Boolean = false, val values: Map<String, Boolean> = emptyMap(),
     ) {
-        val connected get() = status == "connection_ready" || status == "privilege_root_ready"
+        val connected get() = status == "connection_ready" || status == "privilege_root_ready" || status == "adb_ready"
         val connecting get() = status in setOf("connection_binding", "privilege_root_authorizing", "privilege_switching")
     }
     private data class SafeInsets(val left: Int = 0, val top: Int = 0, val right: Int = 0, val bottom: Int = 0, val ime: Int = 0)
@@ -572,7 +572,7 @@ class MiuixSettingsUi(
                 Icon("screen", AppPalette.accent(), Modifier.size(24.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(if (state.values["privilege_root"] == true) "ROOT" else "SHIZUKU",
+                Text(if (state.values["privilege_adb"] == true) "ADB" else if (state.values["privilege_root"] == true) "ROOT" else "SHIZUKU",
                     fontSize = 10.sp, color = AppPalette.secondary(), fontWeight = FontWeight.SemiBold)
                 Text(s(status), fontSize = 19.sp, color = AppPalette.text(), fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite })
@@ -580,7 +580,7 @@ class MiuixSettingsUi(
         }
     }
     @Composable private fun PrivilegeSourceButton() {
-        TextButton(activity.getString(R.string.privilege_source_value, if (state.values["privilege_root"] == true) "Root" else "Shizuku"),
+        TextButton(activity.getString(R.string.privilege_source_value, if (state.values["privilege_adb"] == true) "ADB" else if (state.values["privilege_root"] == true) "Root" else "Shizuku"),
             actions::privilege, minHeight = 48.dp,
             enabled = !state.busy && state.status != "privilege_switching",
             modifier = Modifier.fillMaxWidth().testTag("privilege_source"))

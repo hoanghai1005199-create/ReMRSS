@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="adb_source">ADB không dây</string>
+    <string name="adb_help">Bật Wi-Fi và Gỡ lỗi không dây. Lần đầu ghép bằng mã, những lần sau chỉ cần kết nối.</string>
+    <string name="adb_connect">Kết nối ADB</string>
+    <string name="adb_ready">ADB đã sẵn sàng</string>
+    <string name="adb_not_connected">Chưa kết nối ADB</string>
+    <string name="adb_pair_title">Ghép nối ADB</string>
+    <string name="adb_pair_wait">Trong Gỡ lỗi không dây, mở “Ghép nối thiết bị bằng mã ghép nối”.</string>
+    <string name="adb_pair_found">Đã thấy cổng ghép nối. Nhập mã 6 số.</string>
+    <string name="adb_pair_enter">Nhập mã</string>
+    <string name="adb_pair_retry">Ghép thất bại hoặc chưa thấy cổng. Giữ hộp mã mở rồi thử lại.</string>
+    <string name="adb_pair_working">Đang ghép nối…</string>
+    <string name="adb_pair_done">Đã ghép nối. Hãy quay lại app.</string>
+</resources>

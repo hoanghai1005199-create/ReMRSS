@@ -39,7 +39,7 @@ final class PermissionChecks {
         try {
             switch (item) {
                 case SHIZUKU:
-                    if (TaskServiceManager.isRoot(context)) {
+                    if (TaskServiceManager.isRoot(context) || PrivilegeMode.read(context) == PrivilegeMode.ADB) {
                         PrivilegeBackend.State current = TaskServiceManager.state(context);
                         if (current == PrivilegeBackend.State.READY) return State.GRANTED;
                         if (current == PrivilegeBackend.State.DENIED) return State.DENIED;
@@ -84,9 +84,11 @@ final class PermissionChecks {
     private static State granted(boolean granted) { return granted ? State.GRANTED : State.DENIED; }
 
     static int title(Context context, Item item) {
+        if (item == Item.SHIZUKU && PrivilegeMode.read(context) == PrivilegeMode.ADB) return R.string.adb_source;
         return item == Item.SHIZUKU && TaskServiceManager.isRoot(context) ? R.string.privilege_root_permission : item.title;
     }
     static int help(Context context, Item item) {
+        if (item == Item.SHIZUKU && PrivilegeMode.read(context) == PrivilegeMode.ADB) return R.string.adb_help;
         return item == Item.SHIZUKU && TaskServiceManager.isRoot(context) ? R.string.privilege_permission_help : item.help;
     }
     static int statusLabel(Context context, Item item, State state) {
@@ -123,7 +125,7 @@ final class PermissionChecks {
         List<Intent> intents = new ArrayList<>();
         switch (item) {
             case SHIZUKU:
-                if (TaskServiceManager.isRoot(context)) break;
+                if (TaskServiceManager.isRoot(context) || PrivilegeMode.read(context) == PrivilegeMode.ADB) break;
                 Intent manager = context.getPackageManager().getLaunchIntentForPackage("moe.shizuku.privileged.api");
                 if (manager != null) intents.add(manager);
                 intents.add(new Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/")));

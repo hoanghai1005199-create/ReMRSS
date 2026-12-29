@@ -9,6 +9,8 @@
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23"/>
     <!-- 唤醒锁权限 -->
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
     <!-- Overlay权限（用于保持背屏常亮Activity可见 + 录屏悬浮窗） -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <!-- 前台服务权限 (Android 9+) -->
@@ -27,6 +29,14 @@
         android:label="${appLabel}"
         android:name=".MyApplication"
         android:icon="@mipmap/ic_launcher">
+        <provider
+            android:name=".AdbBinderProvider"
+            android:authorities="${applicationId}.adbbinder"
+            android:exported="true" />
+        <service
+            android:name=".AdbPairingService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <provider
             android:name=".UpdateFileProvider"
             android:authorities="${applicationId}.updates"

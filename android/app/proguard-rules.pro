@@ -18,3 +18,8 @@
 
 # libsu instantiates the root host; preserve its constructor and lifecycle entry points.
 -keep,allowoptimization class top.zainzh.rearscreen.RootTaskService { public <init>(); public android.os.IBinder onBind(android.content.Intent); public void onDestroy(); }
+
+# Wireless ADB transport
+-keep class top.zainzh.rearscreen.AdbTaskStarter { public static void main(java.lang.String[]); }
+-keep class io.github.muntashirakon.adb.** { *; }
+-keep class org.conscrypt.** { *; }

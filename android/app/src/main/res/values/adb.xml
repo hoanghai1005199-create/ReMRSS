@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="adb_source">无线 ADB</string>
+    <string name="adb_help">开启 Wi-Fi 和无线调试。首次使用需用配对码配对，之后直接连接。</string>
+    <string name="adb_connect">连接 ADB</string>
+    <string name="adb_ready">ADB 已就绪</string>
+    <string name="adb_not_connected">ADB 未连接</string>
+    <string name="adb_pair_title">配对 ADB</string>
+    <string name="adb_pair_wait">在无线调试中打开“使用配对码配对设备”。</string>
+    <string name="adb_pair_found">已找到配对端口，请输入 6 位配对码。</string>
+    <string name="adb_pair_enter">输入配对码</string>
+    <string name="adb_pair_retry">配对失败或尚未找到端口。保持配对码窗口打开后重试。</string>
+    <string name="adb_pair_working">正在配对…</string>
+    <string name="adb_pair_done">配对成功。请返回应用。</string>
+</resources>

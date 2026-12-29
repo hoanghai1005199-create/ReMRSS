@@ -15,6 +15,10 @@ final class NativeStrings {
         }
         int id;
         switch (key) {
+            case "adb_ready": id = R.string.adb_ready; break;
+            case "adb_not_connected": id = R.string.adb_not_connected; break;
+            case "adb_help": id = R.string.adb_help; break;
+            case "adb_connect": id = R.string.adb_connect; break;
             case "app_name_compatibility": id = R.string.app_name_compatibility; break;
             case "check_updates": id = R.string.ui_check_updates; break;
             case "update_proxy": id = R.string.ui_update_proxy; break;

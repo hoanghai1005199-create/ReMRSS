@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="adb_source">Wireless ADB</string>
+    <string name="adb_help">Turn on Wi-Fi and Wireless debugging. Pair with a code the first time, then just connect.</string>
+    <string name="adb_connect">Connect ADB</string>
+    <string name="adb_ready">ADB is ready</string>
+    <string name="adb_not_connected">ADB not connected</string>
+    <string name="adb_pair_title">Pair ADB</string>
+    <string name="adb_pair_wait">In Wireless debugging, open “Pair device with pairing code”.</string>
+    <string name="adb_pair_found">Pairing port found. Enter the 6-digit code.</string>
+    <string name="adb_pair_enter">Enter code</string>
+    <string name="adb_pair_retry">Pairing failed or no port found yet. Keep the code dialog open and try again.</string>
+    <string name="adb_pair_working">Pairing…</string>
+    <string name="adb_pair_done">Paired. Return to the app.</string>
+</resources>

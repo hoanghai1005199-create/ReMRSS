@@ -390,6 +390,7 @@ final class SettingsController {
                 "notification_privacy_hide_title", "notification_privacy_hide_content", "notification_dark_mode",
                 "notification_follow_dnd_mode", "notification_only_when_locked"}) values.put(key, preferences.getBoolean(key));
         values.put("privilege_root", TaskServiceManager.isRoot(activity));
+        values.put("privilege_adb", PrivilegeMode.read(activity) == PrivilegeMode.ADB);
         composeUi.updateHome(lastStatus.isEmpty() ? "check_shizuku" : lastStatus, connectionSummary, connectionAction,
                 currentDpi, rotation, remoteBusy || checkingDisplay, values);
         int selected = activity.getSharedPreferences("mrss_settings", Context.MODE_PRIVATE)
@@ -592,6 +593,11 @@ final class SettingsController {
                 : ready ? "connection_ok_help" : "connection_help";
         connectionAction = rootMode ? ready ? "refresh" : "privilege_root_connect"
                 : ready || authorized ? "refresh" : privilege == PrivilegeBackend.State.NEEDS_AUTHORIZATION ? "grant_permission" : "open_shizuku";
+        if (PrivilegeMode.read(activity) == PrivilegeMode.ADB && privilege != PrivilegeBackend.State.SWITCHING) {
+            status = ready ? "adb_ready" : authorized ? "connection_binding" : "adb_not_connected";
+            connectionSummary = "adb_help";
+            connectionAction = ready ? "refresh" : "adb_connect";
+        }
         if (!ready) restoringServices = false;
         if (!status.equals(lastStatus)) {
             lastStatus = status;
@@ -629,9 +635,10 @@ final class SettingsController {
 
     private void choosePrivilege() {
         modal.showGuideChoices(activity.getString(R.string.privilege_source), activity.getString(R.string.privilege_source_help),
-                new String[]{"Shizuku", "Root"},
-                new Runnable[]{() -> selectPrivilege(PrivilegeMode.SHIZUKU), () -> selectPrivilege(PrivilegeMode.ROOT)},
-                TaskServiceManager.isRoot(activity) ? 1 : 0);
+                new String[]{"Shizuku", "Root", activity.getString(R.string.adb_source)},
+                new Runnable[]{() -> selectPrivilege(PrivilegeMode.SHIZUKU), () -> selectPrivilege(PrivilegeMode.ROOT),
+                        () -> selectPrivilege(PrivilegeMode.ADB, this::connectAdb)},
+                PrivilegeMode.read(activity).ordinal());
     }
     private void selectPrivilege(PrivilegeMode mode) { selectPrivilege(mode, null); }
 
@@ -653,7 +660,27 @@ final class SettingsController {
         refreshStatus();
     }
 
+    private void connectAdb() {
+        modal.show(activity.getString(R.string.adb_source), activity.getString(R.string.adb_help),
+                new String[]{activity.getString(R.string.adb_pair_title), activity.getString(R.string.adb_connect), s("cancel")},
+                new Runnable[]{() -> {
+                    if (activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        activity.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 4107);
+                        return;
+                    }
+                    AdbPairingService.start(activity);
+                    try { activity.startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); }
+                    catch (RuntimeException error) { toast(error.getMessage()); }
+                }, () -> { TaskServiceManager.requestConnection(activity); refreshStatus(); }, null});
+    }
+
     private void connect() {
+        if (PrivilegeMode.read(activity) == PrivilegeMode.ADB) {
+            if (TaskServiceManager.state(activity) == PrivilegeBackend.State.READY) {
+                displayRead = false; actionQuiet("ensureTaskServiceConnected", null); refreshStatus();
+            } else connectAdb();
+            return;
+        }
         if (TaskServiceManager.isRoot(activity)) {
             PrivilegeBackend.State current = TaskServiceManager.state(activity);
             if (current != PrivilegeBackend.State.AUTHORIZING && current != PrivilegeBackend.State.BINDING

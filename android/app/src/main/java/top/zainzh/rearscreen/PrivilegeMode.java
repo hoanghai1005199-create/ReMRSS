@@ -4,11 +4,12 @@ import android.content.Context;
 
 /** The transport is independent of the remote process UID (Shizuku can also run as root). */
 public enum PrivilegeMode {
-    SHIZUKU, ROOT;
+    SHIZUKU, ROOT, ADB;
     static final String PREFERENCES = "mrss_privilege";
     public static PrivilegeMode read(Context context) {
         String value = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
                 .getString("mode", SHIZUKU.name());
+        if (ADB.name().equals(value)) return ADB;
         return ROOT.name().equals(value) ? ROOT : SHIZUKU;
     }
     void save(Context context) {
