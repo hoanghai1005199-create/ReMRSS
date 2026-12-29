@@ -50,9 +50,9 @@ final class PersistentNotificationResumePolicy {
 
     static OrdinaryNotificationChargeReturn.Notice renderCurrent(OrdinaryNotificationChargeReturn.Notice source,
             String currentTitle, String currentText, long currentWhen,
-            boolean hideTitle, boolean hideContent, String hiddenTitle, String hiddenContent) {
+            boolean hideTitle, boolean hideContent) {
         if (source == null) return null;
-        return source.withContent(hideTitle ? hiddenTitle : currentTitle,
-                hideContent ? hiddenContent : currentText, currentWhen);
+        return source.withContent(hideTitle ? "" : currentTitle,
+                hideContent ? "" : currentText, currentWhen);
     }
 }

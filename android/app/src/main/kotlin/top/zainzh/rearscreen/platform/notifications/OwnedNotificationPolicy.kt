@@ -4,7 +4,6 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Process
 import top.zainzh.rearscreen.NotificationService
-import top.zainzh.rearscreen.R
 import top.zainzh.rearscreen.platform.SessionPrincipal
 import top.zainzh.rearscreen.platform.mods.ModPackageStore
 
@@ -19,6 +18,10 @@ internal fun legacyNotificationPreferenceBlock(
     onlyWhenCovered && !mainScreenCovered -> "only_when_covered"
     else -> null
 }
+
+
+internal fun redactNotificationContent(title: String, text: String, hideTitle: Boolean, hideText: Boolean): Pair<String, String> =
+    (if (hideTitle) "" else title) to (if (hideText) "" else text)
 
 /** Re-evaluates publisher identity, capability grant and user policy at every transition. */
 internal class OwnedNotificationPolicy(private val context: Context) {
@@ -74,12 +77,12 @@ internal class OwnedNotificationPolicy(private val context: Context) {
             "only_when_covered", NotificationEndReason.DISPLAY_UNAVAILABLE
         )
 
-        var title = request.title
-        var text = request.text
-        if (request.privacy == NotificationPrivacy.HIDE_TITLE || privatePrefs.getBoolean("notification_privacy_hide_title", false))
-            title = app.getString(R.string.privacy_mode_enabled)
-        if (request.privacy == NotificationPrivacy.HIDE_TEXT || privatePrefs.getBoolean("notification_privacy_hide_content", false))
-            text = app.getString(R.string.new_message_placeholder)
+        val (title, text) = redactNotificationContent(
+            request.title,
+            request.text,
+            request.privacy == NotificationPrivacy.HIDE_TITLE || privatePrefs.getBoolean("notification_privacy_hide_title", false),
+            request.privacy == NotificationPrivacy.HIDE_TEXT || privatePrefs.getBoolean("notification_privacy_hide_content", false),
+        )
         return NotificationPolicyResult.Allowed(request.copy(title = title, text = text))
     }
 }

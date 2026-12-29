@@ -129,6 +129,14 @@ public class RearNotificationStyleTest {
     }
 
     RearScreenNotificationActivity launch(boolean oled, String text, int coveredTaskId) throws Exception {
+        return launch(oled, "ReMRSS 通知样式检查 / Long notification title", text, coveredTaskId);
+    }
+
+    RearScreenNotificationActivity launch(boolean oled, String title, String text) throws Exception {
+        return launch(oled, title, text, -1);
+    }
+
+    RearScreenNotificationActivity launch(boolean oled, String title, String text, int coveredTaskId) throws Exception {
         long id = RearAnimationManager.beginAnimation(RearAnimationManager.AnimationType.NOTIFICATION).id;
         Instrumentation.ActivityMonitor monitor = inst.addMonitor(FixtureNotificationActivity.class.getName(), null, false);
         try {
@@ -136,7 +144,7 @@ public class RearNotificationStyleTest {
             context.startActivity(new Intent(context, FixtureNotificationActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("fixtureRearDisplayId", displayId).putExtra("packageName", context.getPackageName())
                 .putExtra("rearTaskId", coveredTaskId)
-                .putExtra("title", "ReMRSS 通知样式检查 / Long notification title").putExtra("text", text).putExtra("darkMode", oled)
+                .putExtra("title", title).putExtra("text", text).putExtra("darkMode", oled)
                 .putExtra(RearAnimationManager.EXTRA_SESSION_ID, id), options.toBundle());
             RearScreenNotificationActivity result = (RearScreenNotificationActivity) monitor.waitForActivityWithTimeout(5000);
             assertNotNull(result);
@@ -156,6 +164,28 @@ public class RearNotificationStyleTest {
             throw new AssertionError("Notification animation did not settle");
         } finally { inst.removeMonitor(monitor); }
     }
+    RearScreenNotificationActivity handoff(boolean oled, String title, String text) throws Exception {
+        long nextId = RearAnimationManager.beginAnimation(RearAnimationManager.AnimationType.NOTIFICATION).id;
+        Instrumentation.ActivityMonitor monitor = inst.addMonitor(FixtureNotificationActivity.class.getName(), null, false);
+        Intent nextIntent = new Intent(context, FixtureNotificationActivity.class)
+                .putExtra("fixtureRearDisplayId", displayId)
+                .putExtra("packageName", context.getPackageName())
+                .putExtra("title", title)
+                .putExtra("text", text)
+                .putExtra("darkMode", oled)
+                .putExtra(RearAnimationManager.EXTRA_SESSION_ID, nextId);
+        try {
+            inst.runOnMainSync(() -> activity.onNewIntent(nextIntent));
+            RearScreenNotificationActivity replacement = (RearScreenNotificationActivity) monitor.waitForActivityWithTimeout(5000);
+            assertNotNull("Accepted notification intent must recreate the Activity", replacement);
+            activity = replacement;
+            await(() -> !replacement.isFinishing() && replacement.findViewById(R.id.notification_container).getVisibility() == View.VISIBLE);
+            return replacement;
+        } finally {
+            inst.removeMonitor(monitor);
+        }
+    }
+
     void await(BooleanSupplier condition) throws Exception {
         long end = android.os.SystemClock.uptimeMillis() + 5000;
         while (android.os.SystemClock.uptimeMillis() < end) {
@@ -224,12 +254,43 @@ public class RearNotificationStyleTest {
         });
         capture("oled-private"); mode("yes");
         inst.runOnMainSync(() -> assertEquals(android.graphics.Color.BLACK, ((ColorDrawable)activity.findViewById(R.id.notification_root).getBackground()).getColor()));
-        activity = launch(false, LONG_TEXT);
+        handoff(false, "ReMRSS 通知样式检查 / Long notification title", LONG_TEXT);
         inst.runOnMainSync(() -> {
             assertEquals(View.VISIBLE, activity.findViewById(R.id.notification_content).getVisibility());
             assertNotEquals(android.graphics.Color.BLACK, ((ColorDrawable)activity.findViewById(R.id.notification_root).getBackground()).getColor()); assertFits();
         });
     }
+    @Test public void privacyRedactionKeepsAppIdentityAndDoesNotLeaveStaleText() throws Exception {
+        createDisplay(false);
+        activity = launch(false, "", LONG_TEXT);
+        inst.runOnMainSync(() -> {
+            assertEquals(View.VISIBLE, activity.findViewById(R.id.app_name).getVisibility());
+            assertEquals(View.GONE, activity.findViewById(R.id.notification_title).getVisibility());
+            assertEquals(LONG_TEXT, ((TextView) activity.findViewById(R.id.notification_content)).getText().toString());
+            assertEquals(Math.round(8 * activity.getResources().getDisplayMetrics().density),
+                    ((android.view.ViewGroup.MarginLayoutParams) activity.findViewById(R.id.notification_content)
+                            .getLayoutParams()).topMargin);
+        });
+        capture("privacy-empty-title");
+
+        handoff(false, "", "");
+        inst.runOnMainSync(() -> {
+            assertEquals(View.VISIBLE, activity.findViewById(R.id.app_name).getVisibility());
+            assertNotNull(((android.widget.ImageView) activity.findViewById(R.id.app_icon_small)).getDrawable());
+            assertEquals(View.GONE, activity.findViewById(R.id.notification_content_container).getVisibility());
+            assertEquals(View.GONE, activity.findViewById(R.id.notification_title).getVisibility());
+            assertEquals(View.GONE, activity.findViewById(R.id.notification_content).getVisibility());
+        });
+        capture("privacy-hidden-all");
+
+        handoff(false, "Restored title", "Restored body");
+        inst.runOnMainSync(() -> {
+            assertEquals("Restored title", ((TextView) activity.findViewById(R.id.notification_title)).getText().toString());
+            assertEquals("Restored body", ((TextView) activity.findViewById(R.id.notification_content)).getText().toString());
+            assertEquals(View.VISIBLE, activity.findViewById(R.id.notification_content_container).getVisibility());
+        });
+    }
+
     @Test public void largeTextFitsLandscapeAndPortraitSafeAreas() throws Exception {
         shell("settings put system font_scale 2.0"); await(() -> context.getResources().getConfiguration().fontScale >= 1.99f); mode("no");
         for (boolean portrait : new boolean[]{false, true}) {

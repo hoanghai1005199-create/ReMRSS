@@ -589,8 +589,7 @@ public class NotificationService extends NotificationListenerService {
                 ? notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT) : null;
         return PersistentNotificationResumePolicy.renderCurrent(notice,
                 rawTitle == null ? "" : rawTitle.toString(), rawText == null ? "" : rawText.toString(),
-                notification == null ? 0L : notification.when, currentPolicy.hideTitle, currentPolicy.hideContent,
-                getString(R.string.privacy_mode_enabled), getString(R.string.new_message_placeholder));
+                notification == null ? 0L : notification.when, currentPolicy.hideTitle, currentPolicy.hideContent);
     }
 
     private void updatePersistentNoticeContent(OrdinaryNotificationChargeReturn.Notice notice) {
@@ -788,14 +787,14 @@ public class NotificationService extends NotificationListenerService {
             String text = notification.extras.getString(Notification.EXTRA_TEXT, "");
             long when = notification.when;
             
-            // V3.2: 隐私模式处理（区分标题和内容）
+            // Hidden fields stay empty; the Activity already shows the app name and icon.
             if (privacyHideTitle) {
                 Log.d(TAG, "🔒 隐藏通知标题");
-                title = getString(R.string.privacy_mode_enabled);
+                title = "";
             }
             if (privacyHideContent) {
                 Log.d(TAG, "🔒 隐藏通知内容");
-                text = getString(R.string.new_message_placeholder);
+                text = "";
             }
             
             Log.d(TAG, "🚀 开始显示背屏通知: " + packageName);

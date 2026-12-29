@@ -53,10 +53,27 @@ public final class PersistentNotificationResumePolicyTest {
 
         OrdinaryNotificationChargeReturn.Notice safe = PersistentNotificationResumePolicy.renderCurrent(
                 notice(), "current private title", "current private body", 2,
-                current.hideTitle, current.hideContent, "Hidden title", "New message");
-        assertEquals("Hidden title", safe.title);
-        assertEquals("New message", safe.text);
+                current.hideTitle, current.hideContent);
+        assertEquals("", safe.title);
+        assertEquals("", safe.text);
         assertEquals(2, safe.when);
+    }
+
+    @Test public void privacyHidesOnlyRequestedFieldAndNeverRestoresOldContent() {
+        OrdinaryNotificationChargeReturn.Notice hiddenTitle = PersistentNotificationResumePolicy.renderCurrent(
+                notice(), "current title", "current body", 2, true, false);
+        assertEquals("", hiddenTitle.title);
+        assertEquals("current body", hiddenTitle.text);
+
+        OrdinaryNotificationChargeReturn.Notice hiddenContent = PersistentNotificationResumePolicy.renderCurrent(
+                notice(), "current title", "current body", 2, false, true);
+        assertEquals("current title", hiddenContent.title);
+        assertEquals("", hiddenContent.text);
+
+        OrdinaryNotificationChargeReturn.Notice restored = PersistentNotificationResumePolicy.renderCurrent(
+                notice(), "current title", "current body", 2, false, false);
+        assertEquals("current title", restored.title);
+        assertEquals("current body", restored.text);
     }
 
     @Test public void revokedSourceOrDndPolicyBlocksResume() {
