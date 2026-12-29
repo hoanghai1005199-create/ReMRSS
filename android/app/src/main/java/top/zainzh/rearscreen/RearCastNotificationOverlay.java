@@ -121,7 +121,9 @@ final class RearCastNotificationOverlay extends FrameLayout implements AutoClose
         title.setText(next.title.isEmpty() ? app : next.title);
         summary.setText(next.text);
         summary.setVisibility(next.text.isEmpty() ? GONE : VISIBLE);
-        setContentDescription((next.charging ? "" : app + ": ") + title.getText() + (next.text.isEmpty() ? "" : ". " + next.text)
+        CharSequence displayedTitle = title.getText();
+        String appPrefix = next.charging || app.contentEquals(displayedTitle) ? "" : app + ": ";
+        setContentDescription(appPrefix + displayedTitle + (next.text.isEmpty() ? "" : ". " + next.text)
                 + ". " + getContext().getString(clickLabel(next)));
         applyTheme();
         main.removeCallbacks(expire);

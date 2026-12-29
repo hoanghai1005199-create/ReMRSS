@@ -20,8 +20,6 @@
     <string name="tile_label">切换至背屏</string>
     <string name="tile_screenshot_label">获取背屏截图</string>
     <string name="tile_record_label">背屏录屏</string>
-    <string name="privacy_mode_enabled">隐私模式已启用</string>
-    <string name="new_message_placeholder">你有一条新消息</string>
     <string name="toast_cast_to_rear">已投放到背屏</string>
     <string name="toast_switch_failed">切换失败</string>
     <string name="toast_return_to_main">已返回主屏</string>

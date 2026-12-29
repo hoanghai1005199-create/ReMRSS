@@ -161,13 +161,27 @@ public class RearCastNotificationTest {
         target = message -> activity.capsule.offer(message);
         RearCastNotification.attach(target);
         long generation = RearAnimationManager.getGeneration();
-        inst.runOnMainSync(() -> service.showNotificationOnRearScreen(context.getPackageName(), "已隐藏标题", "已隐藏内容", 1));
+        String appLabel = context.getApplicationInfo().loadLabel(context.getPackageManager()).toString();
+        inst.runOnMainSync(() -> service.showNotificationOnRearScreen(context.getPackageName(), "", "本周报表", 1));
         await(() -> activity.capsule.isShown(), 2000);
         assertEquals(0, calls.get()); assertEquals(generation, RearAnimationManager.getGeneration());
         assertEquals(RearAnimationManager.AnimationType.NONE, RearAnimationManager.getCurrentAnimation());
         inst.runOnMainSync(() -> {
             assertTrue(activity.capsule.isClickable()); assertFalse(activity.capsule.isFocusable());
-            assertTrue(activity.capsule.getContentDescription().toString().contains("已隐藏内容"));
+            assertTrue(activity.capsule.getContentDescription().toString().contains("本周报表"));
+            assertEquals("A title replaced by the app name must not announce the app twice", 1,
+                    activity.capsule.getContentDescription().toString().split(java.util.regex.Pattern.quote(appLabel), -1).length - 1);
+        });
+        inst.runOnMainSync(() -> service.showNotificationOnRearScreen(context.getPackageName(), "", "", 2));
+        await(() -> activity.capsule.isShown() && activity.capsule.isClickable()
+                && !activity.capsule.isLayoutRequested()
+                && !activity.capsule.getContentDescription().toString().contains("本周报表")
+                && activity.capsule.getContentDescription().toString()
+                        .split(java.util.regex.Pattern.quote(appLabel), -1).length - 1 == 1, 2000);
+        inst.runOnMainSync(() -> {
+            assertFalse("Replacement content must be empty before the click", activity.capsule.getContentDescription().toString().contains("本周报表"));
+            assertEquals(1, activity.capsule.getContentDescription().toString()
+                    .split(java.util.regex.Pattern.quote(appLabel), -1).length - 1);
             android.view.MotionEvent down = android.view.MotionEvent.obtain(1, 1, 0, 20, 20, 0);
             try { assertTrue("Capsule must consume a tap", activity.capsule.dispatchTouchEvent(down)); }
             finally { down.recycle(); }

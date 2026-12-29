@@ -187,8 +187,6 @@ public class RearScreenNotificationActivity extends Activity {
         // 获取视图
         ImageView appIconSmall = findViewById(R.id.app_icon_small);
         TextView appNameText = findViewById(R.id.app_name);
-        TextView notificationTitle = findViewById(R.id.notification_title);
-        TextView notificationContent = findViewById(R.id.notification_content);
         View container = findViewById(R.id.notification_container);
         
         // 加载应用信息
@@ -201,37 +199,11 @@ public class RearScreenNotificationActivity extends Activity {
             // 设置图标和应用名
             appIconSmall.setImageDrawable(icon);
             appNameText.setText(appName);
-            
-            // 设置通知标题和内容
-            if (title != null && !title.isEmpty()) {
-                notificationTitle.setText(title);
-                notificationTitle.setVisibility(View.VISIBLE);
-            } else {
-                notificationTitle.setVisibility(View.GONE);
-            }
-            
-            if (text != null && !text.isEmpty()) {
-                notificationContent.setText(text);
-                notificationContent.setVisibility(View.VISIBLE);
-            } else {
-                notificationContent.setVisibility(View.GONE);
-            }
-            
-            // 如果标题为空，隐藏间距
-            if (title == null || title.isEmpty()) {
-                notificationContent.setPadding(
-                    notificationContent.getPaddingLeft(),
-                    0,
-                    notificationContent.getPaddingRight(),
-                    notificationContent.getPaddingBottom()
-                );
-            }
         } catch (Exception e) {
             Log.e(TAG, "Failed to load app info", e);
             appNameText.setText(packageName);
-            notificationTitle.setText(title);
-            notificationContent.setText(text);
         }
+        applyNotificationText(title, text);
         
         // 首帧就显示完整内容
         animateReadableNotification();
@@ -275,6 +247,19 @@ public class RearScreenNotificationActivity extends Activity {
         }
     }
     
+    private void applyNotificationText(String title, String text) {
+        TextView notificationTitle = findViewById(R.id.notification_title);
+        TextView notificationContent = findViewById(R.id.notification_content);
+        View contentContainer = findViewById(R.id.notification_content_container);
+        boolean hasTitle = title != null && !title.isEmpty();
+        boolean hasText = text != null && !text.isEmpty();
+        notificationTitle.setText(hasTitle ? title : "");
+        notificationTitle.setVisibility(hasTitle ? View.VISIBLE : View.GONE);
+        notificationContent.setText(hasText ? text : "");
+        notificationContent.setVisibility(hasText ? View.VISIBLE : View.GONE);
+        contentContainer.setVisibility(hasTitle || hasText ? View.VISIBLE : View.GONE);
+    }
+
     /** The first frame already contains readable text, including with animators disabled. */
     private void animateReadableNotification() {
         View wrapper = findViewById(R.id.notification_wrapper);
@@ -346,8 +331,6 @@ public class RearScreenNotificationActivity extends Activity {
                 // 获取视图
                 ImageView appIconSmall = findViewById(R.id.app_icon_small);
                 TextView appNameText = findViewById(R.id.app_name);
-                TextView notificationTitle = findViewById(R.id.notification_title);
-                TextView notificationContent = findViewById(R.id.notification_content);
                 
                 // 加载应用信息
                 try {
@@ -359,37 +342,11 @@ public class RearScreenNotificationActivity extends Activity {
                     // 设置图标和应用名
                     appIconSmall.setImageDrawable(icon);
                     appNameText.setText(appName);
-                    
-                    // 设置通知标题和内容
-                    if (title != null && !title.isEmpty()) {
-                        notificationTitle.setText(title);
-                        notificationTitle.setVisibility(View.VISIBLE);
-                    } else {
-                        notificationTitle.setVisibility(View.GONE);
-                    }
-                    
-                    if (text != null && !text.isEmpty()) {
-                        notificationContent.setText(text);
-                        notificationContent.setVisibility(View.VISIBLE);
-                    } else {
-                        notificationContent.setVisibility(View.GONE);
-                    }
-                    
-                    // 如果标题为空，隐藏间距
-                    if (title == null || title.isEmpty()) {
-                        notificationContent.setPadding(
-                            notificationContent.getPaddingLeft(),
-                            0,
-                            notificationContent.getPaddingRight(),
-                            notificationContent.getPaddingBottom()
-                        );
-                    }
                 } catch (Exception e) {
                     Log.e(TAG, "Failed to load app info in onResume", e);
                     appNameText.setText(packageName);
-                    if (title != null) notificationTitle.setText(title);
-                    if (text != null) notificationContent.setText(text);
                 }
+                applyNotificationText(title, text);
                 
                 // 启动动画
                 animateReadableNotification();
