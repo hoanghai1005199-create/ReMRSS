@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import shlex
 import subprocess
 import sys
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_ADB_PORT = 5037
-PHONE_DEVICE = "d708dac7"
+PHONE_IDENTITY_PATH = Path.home() / ".config" / "remrss" / "phone-identity.json"
 PHONE_IDENTITY_SHELL = "set -e; getprop ro.product.device; getprop ro.product.model; getprop ro.serialno"
 APP_ID = "top.zainzh.rearscreen"
 JAVA_ID = r"[A-Za-z_$][A-Za-z0-9_$]*"
@@ -31,6 +32,43 @@ SUMMARY = re.compile(r"\bOK \((\d+) tests?\)")
 
 class GuardError(RuntimeError):
     pass
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise GuardError("私有真机身份配置含重复字段")
+        result[key] = value
+    return result
+
+
+def read_phone_identity() -> dict[str, str]:
+    path = PHONE_IDENTITY_PATH
+    try:
+        if path.is_symlink():
+            raise GuardError("私有真机身份配置不能是符号链接")
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        descriptor = os.open(path, flags)
+        with os.fdopen(descriptor, "r", encoding="utf-8") as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise GuardError("私有真机身份配置必须是普通文件")
+            if os.name == "posix" and (info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
+                raise GuardError("私有真机身份配置必须由当前用户拥有且权限为0600")
+            identity = json.load(source, object_pairs_hook=_unique_object)
+    except GuardError:
+        raise
+    except (OSError, UnicodeError, json.JSONDecodeError, TypeError) as exc:
+        raise GuardError("无法读取私有真机身份配置") from exc
+    keys = {"expected_device", "expected_model", "expected_serial"}
+    if not isinstance(identity, dict) or set(identity) != keys or any(
+            not isinstance(identity[key], str) or not identity[key] or identity[key] != identity[key].strip()
+            for key in keys):
+        raise GuardError("私有真机身份配置必须仅含三个无首尾空白的非空字符串字段")
+    if any(char.isspace() for char in identity["expected_serial"]):
+        raise GuardError("私有真机硬件序列号不能含空白")
+    return identity
 
 
 def validate_session(session: Any) -> dict[str, Any]:
@@ -65,8 +103,10 @@ def validate_session(session: Any) -> dict[str, Any]:
         avd_name = target.get("avd_name")
         if not isinstance(avd_name, str) or not avd_name.startswith("remrss-root-"):
             raise GuardError("只接受root专用remrss-root-* AVD")
-    elif target.get("expected_serial") != PHONE_DEVICE:
-        raise GuardError(f"真机目标必须固定expected_serial={PHONE_DEVICE}")
+    else:
+        phone_identity = read_phone_identity()
+        if any(target.get(key) != phone_identity[key] for key in phone_identity):
+            raise GuardError("真机session身份必须与本地私有身份配置完全匹配")
     return session
 
 
@@ -107,6 +147,8 @@ def adb_result(adb: str, session: dict[str, Any], args: list[str], timeout: floa
 def adb_call(adb: str, session: dict[str, Any], args: list[str], timeout: float = 15.0) -> str:
     result = adb_result(adb, session, args, timeout)
     if result.returncode != 0:
+        if session.get("target", {}).get("kind") == "phone":
+            raise GuardError("ADB请求失败")
         raise GuardError(f"ADB请求失败 ({result.returncode}): {' '.join(args)}\n{result.stderr.strip()}")
     return result.stdout.strip()
 
@@ -120,6 +162,8 @@ def inventory(adb: str, session: dict[str, Any]) -> None:
     except subprocess.TimeoutExpired as exc:
         raise GuardError("ADB inventory超时") from exc
     if result.returncode != 0:
+        if session.get("target", {}).get("kind") == "phone":
+            raise GuardError("ADB inventory失败")
         raise GuardError(f"ADB inventory失败: {result.stderr.strip()}")
     rows = [line.split() for line in result.stdout.splitlines()[1:] if line.strip()]
     if len(rows) != 1 or len(rows[0]) < 2 or rows[0][0] != session["serial"] or rows[0][1] != "device":
@@ -127,19 +171,24 @@ def inventory(adb: str, session: dict[str, Any]) -> None:
 
 
 def validate_identity(adb: str, session: dict[str, Any]) -> None:
+    validate_session(session)
     inventory(adb, session)
     target = session["target"]
     if target["kind"] == "phone":
         # Keep the inventory gate and all comparisons, but read the fixed
         # properties through one serial-pinned ADB shell round trip.
-        rows = adb_call(adb, session, ["shell", "sh", "-c", shlex.quote(PHONE_IDENTITY_SHELL)]).splitlines()
-        if len(rows) != 3 or not all(row.strip() for row in rows):
+        result = adb_result(adb, session, ["shell", "sh", "-c", shlex.quote(PHONE_IDENTITY_SHELL)])
+        if result.returncode != 0:
+            raise GuardError("ADB请求失败")
+        output = result.stdout.removesuffix("\n")
+        rows = output.split("\n")
+        if len(rows) != 3 or any(not row for row in rows):
             raise GuardError("真机身份回读不完整或含额外输出")
-        device, model, serialno = (row.strip() for row in rows)
-        if device != target["expected_device"] or model != target["expected_model"]:
-            raise GuardError(f"设备身份不匹配: device={device!r}, model={model!r}")
-        if serialno != PHONE_DEVICE:
-            raise GuardError(f"拒绝非授权真机serial: {serialno!r}")
+        device, model, serialno = rows
+        actual_identity = (device, model, serialno)
+        expected_identity = (target["expected_device"], target["expected_model"], target["expected_serial"])
+        if actual_identity != expected_identity:
+            raise GuardError("真机实际身份与本地私有身份配置不匹配")
         return
     device = adb_call(adb, session, ["shell", "getprop", "ro.product.device"])
     model = adb_call(adb, session, ["shell", "getprop", "ro.product.model"])
@@ -243,9 +292,13 @@ def package_installed(adb: str, session: dict[str, Any], package: str) -> bool:
         lines = [line.strip() for line in output.splitlines() if line.strip()]
         if lines and all(line.startswith("package:") for line in lines):
             return True
+        if session.get("target", {}).get("kind") == "phone":
+            raise GuardError("pm path返回无效成功响应")
         raise GuardError(f"pm path返回无效成功响应: {package}: {output!r}")
     if result.returncode == 1 and not output and not result.stderr.strip():
         return False
+    if session.get("target", {}).get("kind") == "phone":
+        raise GuardError("pm path查询失败，不能视为包不存在")
     raise GuardError(
         f"pm path查询失败，不能视为包不存在 ({result.returncode}): {package}\n{result.stderr.strip()}\n{output}"
     )
@@ -379,7 +432,8 @@ def run_instrument(adb: str, session: dict[str, Any], app_apk: Path, test_apk: P
         try:
             install_output = adb_call(adb, session, ["install", str(app_apk)], timeout=timeout)
             if not reported_success(install_output):
-                raise GuardError(f"应用APK安装未成功: {install_output}")
+                detail = "应用APK安装未成功" if kind == "phone" else f"应用APK安装未成功: {install_output}"
+                raise GuardError(detail)
             installed.append(app_package)
         except BaseException as exc:
             try:
@@ -394,7 +448,8 @@ def run_instrument(adb: str, session: dict[str, Any], app_apk: Path, test_apk: P
         try:
             install_output = adb_call(adb, session, ["install", str(test_apk)], timeout=timeout)
             if not reported_success(install_output):
-                raise GuardError(f"test APK安装未成功: {install_output}")
+                detail = "test APK安装未成功" if kind == "phone" else f"test APK安装未成功: {install_output}"
+                raise GuardError(detail)
             installed.append(test_package)
         except BaseException as exc:
             try:
@@ -412,8 +467,12 @@ def run_instrument(adb: str, session: dict[str, Any], app_apk: Path, test_apk: P
             ["shell", "am", "instrument", "-w", "-r", "-e", "class", shlex.quote(selector), shlex.quote(runner_component)],
             timeout=timeout,
         )
-        print(output)
-        parse_instrumentation_output(output, selector)
+        if kind == "phone":
+            completed_count = parse_instrumentation_output(output, selector)
+            print(f"真机 instrumentation 通过：{completed_count} 个测试")
+        else:
+            print(output)
+            parse_instrumentation_output(output, selector)
     except BaseException as exc:
         operation_error = exc
 
@@ -423,6 +482,8 @@ def run_instrument(adb: str, session: dict[str, Any], app_apk: Path, test_apk: P
             validate_identity(adb, session)
             cleanup_output = adb_call(adb, session, ["uninstall", package], timeout=timeout)
             if not reported_success(cleanup_output):
+                if kind == "phone":
+                    raise GuardError("卸载未成功")
                 raise GuardError(f"卸载未成功: {cleanup_output}")
         except Exception as exc:
             cleanup_errors.append(f"{package}: {exc}")
@@ -459,7 +520,10 @@ def main(argv: list[str] | None = None) -> int:
         adb = find_adb(args.adb)
         if args.command == "verify":
             validate_identity(adb, session)
-            print(f"身份核验通过: {session['target']['kind']} / {session['serial']}")
+            if session["target"]["kind"] == "emulator":
+                print(f"身份核验通过: emulator / {session['serial']}")
+            else:
+                print("身份核验通过: phone")
             return 0
         if args.timeout <= 0:
             raise GuardError("timeout必须大于0")
