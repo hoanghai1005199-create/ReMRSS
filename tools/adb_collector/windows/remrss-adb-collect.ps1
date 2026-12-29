@@ -394,7 +394,7 @@ function Get-SafeCrashLogcatText {
         'top.zainzh.rearscreen.uxdebug:modruntime'
     )
     foreach ($line in ($Text -split "`r?`n")) {
-        $threadLine = [regex]::Match($line, '^(\d{2}-\d{2}|\d{4}-\d{2}-\d{2})\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+(\d+)\s+(\d+)\s+([VDIWEAF])\s+([A-Za-z0-9_.-]+):')
+        $threadLine = [regex]::Match($line, '^(\d{2}-\d{2}|\d{4}-\d{2}-\d{2})\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+(\d+)\s+(\d+)\s+([VDIWEAF])\s+([A-Za-z0-9_.-]+)[ \t]*:')
         if (-not $threadLine.Success) { continue }
         $lineDate, $lineTime, $logPid, $tid, $level, $tag = $threadLine.Groups[1].Value, ([regex]::Match($line, '^\S+\s+(\S+)').Groups[1].Value), $threadLine.Groups[2].Value, $threadLine.Groups[3].Value, $threadLine.Groups[4].Value, $threadLine.Groups[5].Value
         $payload = $line.Substring($threadLine.Length).TrimStart()

@@ -15,7 +15,10 @@ class LabDeviceProbeEngineTest {
             compatibilityRaw = "{}",
             rearStateRaw = "{}",
             viewportRaw = null,
-            displayDump = """Display 2: ... mBaseDisplayInfo=DisplayInfo{"Rear 16 x 9, displayId 9, type EXTERNAL, density 120", displayId 2, displayGroupId 0, real 976 x 596, largest app 1000 x 1000, modes [{id=1, width=976, height=596}], type INTERNAL, uniqueId "local:private", app 976 x 596, density 450 (1.0 x 1.0) dpi}
+            displayDump = """Display 2:
+                mPrimaryDisplayDevice=Rear DisplayInfo{"fake", displayId 2, real 1920 x 1080, type EXTERNAL, density 120}
+                mPrimaryDisplayDevice=Rear mBaseDisplayInfo=DisplayInfo{"fake field", displayId 2, real 1280 x 720, type EXTERNAL, density 160}
+                mBaseDisplayInfo = DisplayInfo{"Rear 16 x 9, displayId 9, type EXTERNAL, density 120", displayId 2, displayGroupId 0, real 976 x 596, largest app 1000 x 1000, modes [{id=1, width=976, height=596}], type INTERNAL, uniqueId "local:private", app 976 x 596, density 450 (1.0 x 1.0) dpi}
             """.trimIndent(),
         )
         val display = JSONObject(projected.compatibilityJson).getJSONArray("displays").getJSONObject(0)
@@ -25,6 +28,24 @@ class LabDeviceProbeEngineTest {
         assertEquals(450, display.getInt("densityDpi"))
         assertEquals("INTERNAL", display.getString("type"))
         assertFalse(projected.compatibilityJson.contains("Rear 16 x 9"))
+
+        val displayNameOnly = LabDeviceSnapshotProjection.project(
+            compatibilityRaw = "{}",
+            rearStateRaw = "{}",
+            viewportRaw = null,
+            displayDump = "Display 2: mPrimaryDisplayDevice=Rear DisplayInfo{\"fake\", displayId 2, real 1920 x 1080, type EXTERNAL, density 120}",
+        )
+        assertEquals(0, JSONObject(displayNameOnly.compatibilityJson).getJSONArray("displays").length())
+
+        val overrideDisplay = LabDeviceSnapshotProjection.project(
+            compatibilityRaw = "{}",
+            rearStateRaw = "{}",
+            viewportRaw = null,
+            displayDump = "Display 2:\n  mOverrideDisplayInfo = DisplayInfo{\"Rear\", displayId 2, real 976 x 596, type INTERNAL, density 450}",
+        )
+        val override = JSONObject(overrideDisplay.compatibilityJson).getJSONArray("displays").getJSONObject(0)
+        assertEquals(976, override.getInt("width"))
+        assertEquals("INTERNAL", override.getString("type"))
 
         val baseAndBrokenOverride = LabDeviceSnapshotProjection.project(
             compatibilityRaw = "{}",

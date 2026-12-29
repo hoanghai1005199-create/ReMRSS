@@ -233,6 +233,11 @@ EOF
 12-07 10:00:00.013  1100  1100 E AndroidRuntime: at top.zainzh.rearscreen.compat.MainActivity.onCreate(MainActivity.java:1)
 12-07 10:00:00.014  1100  1100 E ReMRSS[/home/example/private]: private log label and free message
 12-07 10:00:00.015  1100  1100 E Shizuku: service crash context
+12-07 10:00:00.016  1100  1100 E Shizuku : padded private service context
+12-07 10:00:00.017  1100  1100 E ReMRSS  : padded private app context
+12-07 10:00:00.018  1100  1100 E ShizukuX : pseudo-tag private context
+12-07 10:00:00.019  1100  1100 E Shizuku name: malformed private context
+12-07 10:00:00.019  1100  1100 E Shizuku missing-colon private context
 12-07 10:00:00.020  1200  1200 E AndroidRuntime: FATAL EXCEPTION: main
 12-07 10:00:00.021  1200  1200 E AndroidRuntime: Process: top.zainzh.rearscreen.compat:modruntime, PID: 1200
 12-07 10:00:00.022  1200  1200 E AndroidRuntime: android.view.InflateException
@@ -511,6 +516,22 @@ class AdbCollectorTests(unittest.TestCase):
         self.assertIn("无法自动恢复正式版", result.stdout)
         self.assertFalse(list(output.glob("*.zip")), "failed restore must not leave a success bundle")
 
+    def assert_safe_short_tag_rows(self, crash_log):
+        tag_rows = [
+            line for line in crash_log.splitlines()
+            if line.endswith(" Shizuku:") or line.endswith(" ReMRSS:")
+        ]
+        self.assertEqual([
+            "12-07 10:00:00.015 E Shizuku:",
+            "12-07 10:00:00.016 E Shizuku:",
+            "12-07 10:00:00.017 E ReMRSS:",
+        ], tag_rows)
+        for private_marker in (
+            "service crash context", "padded private", "malformed private",
+            "pseudo-tag", "missing-colon",
+        ):
+            self.assertNotIn(private_marker, crash_log)
+
     def test_crash_logcat_drops_unrelated_application_blocks(self):
         _output, archive = self.run_collector("crash")
         with zipfile.ZipFile(archive) as bundle:
@@ -522,7 +543,7 @@ class AdbCollectorTests(unittest.TestCase):
             exit_info = bundle.read("diagnostics/exit-info.txt").decode("utf-8")
         self.assertIn("reason=4 subreason=7 timestamp=2026-12-29T08:02:11.008", exit_info)
         self.assertNotIn("private-exit-message", exit_info)
-        self.assertIn("Shizuku:", crash_log)
+        self.assert_safe_short_tag_rows(crash_log)
         self.assertIn("exception=kotlin.UninitializedPropertyAccessException", crash_log)
         self.assertIn("stack=top.zainzh.rearscreen.compat.MainActivity.onCreate", crash_log)
         self.assertIn("exception=android.view.InflateException", crash_log)
@@ -694,7 +715,7 @@ class AdbCollectorTests(unittest.TestCase):
                     self.assertNotIn("third-party purchase history", crash_log)
                     self.assertIn("reason=4 subreason=7 timestamp=2026-12-29T08:02:11.008", exit_info)
                     self.assertNotIn("private-exit-message", exit_info)
-                    self.assertIn("Shizuku:", crash_log)
+                    self.assert_safe_short_tag_rows(crash_log)
                     self.assertIn("exception=kotlin.UninitializedPropertyAccessException", crash_log)
                     self.assertIn("stack=top.zainzh.rearscreen.compat.MainActivity.onCreate", crash_log)
                     self.assertIn("exception=android.view.InflateException", crash_log)

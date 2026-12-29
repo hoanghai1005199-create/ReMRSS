@@ -7,6 +7,10 @@ import org.json.JSONTokener
 
 /** Projects privileged device output onto the small inventory needed by compatibility tooling. */
 internal object LabDeviceSnapshotProjection {
+    private val DUMPSYS_DISPLAY_INFO_ASSIGNMENT = Regex(
+        "(?i)^\\s*(?:Display\\s+(\\d+):\\s*)?(?:mBaseDisplayInfo|mOverrideDisplayInfo)\\s*=\\s*DisplayInfo\\s*\\{"
+    )
+
     data class Result(
         val compatibilityJson: String,
         val rearStateJson: String,
@@ -214,10 +218,11 @@ internal object LabDeviceSnapshotProjection {
     }
 
     private fun displayFields(block: String, headerId: Int): List<String>? {
-        val info = Regex("(?i)DisplayInfo\\s*\\{").find(block)
-        if (info == null) return null
+        val assignment = DUMPSYS_DISPLAY_INFO_ASSIGNMENT.find(block) ?: return null
+        val lineHeaderId = assignment.groupValues[1].toIntOrNull()
+        if (lineHeaderId != null && lineHeaderId != headerId) return null
         val fields = mutableListOf<String>()
-        val openingQuote = info.range.last + 1
+        val openingQuote = assignment.range.last + 1
         if (block.getOrNull(openingQuote) != '"') return null
         val nameEnd = findDisplayNameEnd(block, openingQuote, headerId) ?: return null
         val fieldStart = nameEnd + 1

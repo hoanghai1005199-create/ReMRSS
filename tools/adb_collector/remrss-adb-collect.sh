@@ -774,10 +774,10 @@ case "$MODE" in
                     if (method != "") print prefix " stack=" method
                 }
                 {
-                    if ($0 !~ /^([0-9][0-9]-[0-9][0-9]|[0-9]{4}-[0-9][0-9]-[0-9][0-9])[[:space:]]+[0-9][0-9]:[0-9][0-9]:[0-9][0-9]([.][0-9]+)?[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+[VDIWEAF][[:space:]]+[A-Za-z0-9_.-]+:/) next
+                    if (!match($0, /^([0-9][0-9]-[0-9][0-9]|[0-9]{4}-[0-9][0-9]-[0-9][0-9])[[:space:]]+[0-9][0-9]:[0-9][0-9]:[0-9][0-9]([.][0-9]+)?[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+[VDIWEAF][[:space:]]+[A-Za-z0-9_.-]+[[:blank:]]*:/)) next
+                    payload = substr($0, RLENGTH + 1)
                     tag = $6
                     sub(/:$/, "", tag)
-                    payload = substr($0, index($0, $6) + length($6))
                     sub(/^[[:space:]]*/, "", payload)
                     if (tag == "AndroidRuntime") {
                         pid = $3
