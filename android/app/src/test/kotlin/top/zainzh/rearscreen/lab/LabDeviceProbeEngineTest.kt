@@ -10,6 +10,17 @@ import org.json.JSONObject
 import java.util.zip.ZipFile
 
 class LabDeviceProbeEngineTest {
+    @Test fun emptyDisplayInfoDoesNotProduceDisplayInventory() {
+        val projected = LabDeviceSnapshotProjection.project(
+            compatibilityRaw = "{}",
+            rearStateRaw = "{}",
+            viewportRaw = null,
+            displayDump = "Display 2:\n    mBaseDisplayInfo=DisplayInfo{}",
+        )
+
+        assertEquals(0, JSONObject(projected.compatibilityJson).getJSONArray("displays").length())
+    }
+
     @Test fun dumpsysFallbackUsesDisplayInfoGeometryAndIgnoresAspectRatioInDisplayName() {
         val projected = LabDeviceSnapshotProjection.project(
             compatibilityRaw = "{}",
